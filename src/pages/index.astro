@@ -6,11 +6,13 @@ import Footer from '../components/Footer.astro';
 import Introduction from '../components/Introduction.astro';
 import { SITE_TITLE, SITE_DESCRIPTION } from '../consts';
 
-const posts = (await getCollection('blog')).sort((a, b) => {
+const allPosts = (await getCollection('blog')).sort((a, b) => {
 	const aDate = a.data.published_at || a.data.pubDate || new Date(0);
 	const bDate = b.data.published_at || b.data.pubDate || new Date(0);
 	return bDate.valueOf() - aDate.valueOf();
 });
+const posts = allPosts.slice(0, 3);
+const hasMore = allPosts.length > 3;
 ---
 
 <!doctype html>
@@ -143,7 +145,36 @@ const posts = (await getCollection('blog')).sort((a, b) => {
 				align-items: center;
 				font-size: 0.9rem;
 				color: #64748b;
+			}
+
+			.post-footer {
+				display: flex;
+				justify-content: space-between;
+				align-items: center;
 				margin-top: 0.5rem;
+				flex-wrap: wrap;
+				gap: 1rem;
+			}
+
+			.more-posts-link {
+				display: inline-flex;
+				align-items: center;
+				background-color: #3b82f6;
+				color: #ffffff !important;
+				padding: 0.35rem 0.85rem;
+				border-radius: 6px;
+				font-size: 0.9rem;
+				font-weight: 600;
+				text-decoration: none;
+				transition: background-color 0.2s ease, transform 0.2s ease;
+				box-shadow: 0 2px 4px rgba(59, 130, 246, 0.15);
+				margin-left: auto;
+			}
+
+			.more-posts-link:hover {
+				background-color: #2563eb;
+				transform: translateY(-1px);
+				text-decoration: none !important;
 			}
 
 			.tag-label {
@@ -200,7 +231,7 @@ const posts = (await getCollection('blog')).sort((a, b) => {
 			<!-- 記事リスト -->
 			<h2 class="list-title">記事リスト</h2>
 			<ul class="post-list">
-				{posts.map((post) => {
+				{posts.map((post, index) => {
 					const dateVal = post.data.published_at || post.data.pubDate || new Date();
 					const formattedDate = dateVal.toLocaleDateString("ja-JP", {
 						year: 'numeric',
@@ -209,6 +240,7 @@ const posts = (await getCollection('blog')).sort((a, b) => {
 					});
 					const snippetText = post.data.snippet || post.data.description || "";
 					const tags = post.data.tag || [];
+					const isThird = index === 2;
 					
 					return (
 						<li class="post-item">
@@ -219,16 +251,23 @@ const posts = (await getCollection('blog')).sort((a, b) => {
 								</time>
 								{snippetText && <p class="post-snippet">{snippetText}</p>}
 							</a>
-							{tags.length > 0 && (
-								<div class="tag-container">
-									<span class="tag-label">タグ:</span>
-									{tags.map((tag) => (
-										<a href={`/posts/search/${tag}`} class="tag-badge">
-											{tag}
-										</a>
-									))}
-								</div>
-							)}
+							<div class="post-footer">
+								{tags.length > 0 && (
+									<div class="tag-container">
+										<span class="tag-label">タグ:</span>
+										{tags.map((tag) => (
+											<a href={`/posts/search/${tag}`} class="tag-badge">
+												{tag}
+											</a>
+										))}
+									</div>
+								)}
+								{isThird && hasMore && (
+									<a href="/posts" class="more-posts-link">
+										もっと見る →
+									</a>
+								)}
+							</div>
 						</li>
 					);
 				})}
