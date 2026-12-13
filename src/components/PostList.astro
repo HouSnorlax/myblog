@@ -10,9 +10,9 @@ const { posts } = Astro.props;
 ---
 
 <ul class="post-list">
-	{posts.map(({ slug, data }) => (
+	{posts.map(({ id, data }) => (
 		<li class="post-item">
-			<a href={`/posts/${slug}`} class="post-link">
+			<a href={`/posts/${id}`} class="post-link">
 				<h3 class="post-title">{data.title}</h3>
 				<time class="post-date" datetime={data.date.toISOString()}>
 					{formatDate(data.date)}

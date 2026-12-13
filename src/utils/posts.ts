@@ -8,7 +8,12 @@ export const POSTS_PER_PAGE = 10;
 /** すべての記事を新しい順に返す */
 export async function getSortedPosts(): Promise<BlogEntry[]> {
 	const posts = await getCollection('blog');
-	return posts.sort((a, b) => b.data.date.valueOf() - a.data.date.valueOf());
+	return posts.sort(
+		(a, b) =>
+			b.data.date.valueOf() - a.data.date.valueOf() ||
+			// 同じ日付の記事はファイル名の順に並べる（getCollection が返す順番は決まっていない）
+			a.id.localeCompare(b.id),
+	);
 }
 
 /** 日付を「2026/11/27」の形式にする */

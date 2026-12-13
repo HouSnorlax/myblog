@@ -1,5 +1,6 @@
 ---
 import type { GetStaticPaths } from 'astro';
+import { render } from 'astro:content';
 import Layout from '../../layouts/Layout.astro';
 import Article from '../../components/Article.astro';
 import BackLink from '../../components/BackLink.astro';
@@ -11,7 +12,7 @@ export const getStaticPaths = (async () => {
 
 	// posts は新しい順なので、1つ後ろが古い記事、1つ前が新しい記事になる
 	return posts.map((post, index) => ({
-		params: { slug: post.slug },
+		params: { slug: post.id },
 		props: {
 			post,
 			prevPost: posts[index + 1],
@@ -30,13 +31,13 @@ interface Props {
 
 const { post, prevPost, nextPost } = Astro.props;
 const { title, date, snippet, tag, heroImage } = post.data;
-const { Content } = await post.render();
+const { Content } = await render(post);
 ---
 
 <Layout
 	title={`${title} - ${SITE_TITLE_EN}`}
 	description={snippet}
-	image={heroImage ?? `/og/${post.slug}.png`}
+	image={heroImage ?? `/og/${post.id}.png`}
 >
 	<BackLink />
 
@@ -48,7 +49,7 @@ const { Content } = await post.render();
 		<nav class="post-navigation" aria-label="前後の記事">
 			<div class="nav-item prev">
 				{prevPost && (
-					<a href={`/posts/${prevPost.slug}`} class="nav-card">
+					<a href={`/posts/${prevPost.id}`} class="nav-card">
 						<span class="nav-direction">← 前の記事</span>
 						<span class="nav-title">{prevPost.data.title}</span>
 					</a>
@@ -56,7 +57,7 @@ const { Content } = await post.render();
 			</div>
 			<div class="nav-item next">
 				{nextPost && (
-					<a href={`/posts/${nextPost.slug}`} class="nav-card">
+					<a href={`/posts/${nextPost.id}`} class="nav-card">
 						<span class="nav-direction">次の記事 →</span>
 						<span class="nav-title">{nextPost.data.title}</span>
 					</a>
