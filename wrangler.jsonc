@@ -1,0 +1,11 @@
+{
+	"name": "muho",
+	"compatibility_date": "2026-04-01",
+	// Cloudflare の管理画面の設定に関係なく、デプロイ前に必ずビルドする
+	"build": { "command": "npm run build" },
+	// 全ページがビルド時に完成するので、dist を配るだけにする。
+	// この設定がないと、デプロイ時にサーバー機能（@astrojs/cloudflare）が自動で追加される
+	"assets": { "directory": "./dist" },
+	// 過去の版に付く専用URLを公開しない
+	"preview_urls": false
+}
