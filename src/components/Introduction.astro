@@ -1,4 +1,5 @@
 ---
+import { SNS_LINKS } from '../consts';
 ---
 <div class="intro-card">
   <h2 class="section-title">自己紹介</h2>
@@ -10,9 +11,9 @@
     
     <div class="sns-links">
       <span class="sns-label">SNS等リンク:</span>
-      <a href="https://x.com/kabinoyama_beya" target="_blank" rel="noopener noreferrer" class="sns-link x-link">X</a>
-      <a href="https://bsky.app/profile/housnorlax.bsky.social" target="_blank" rel="noopener noreferrer" class="sns-link bsky-link">Bluesky</a>
-      <a href="https://www.youtube.com/@kabinoyama_beya" target="_blank" rel="noopener noreferrer" class="sns-link yt-link">YouTube</a>
+      {SNS_LINKS.map(({ id, name, url }) => (
+        <a href={url} target="_blank" rel="noopener noreferrer" class={`sns-link ${id}-link`}>{name}</a>
+      ))}
     </div>
   </div>
 </div>

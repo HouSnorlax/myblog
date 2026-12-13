@@ -1,16 +1,15 @@
 ---
-import { getCollection } from 'astro:content';
 import Layout from '../layouts/Layout.astro';
 import Introduction from '../components/Introduction.astro';
+import PostList from '../components/PostList.astro';
 import { SITE_TITLE, SITE_DESCRIPTION } from '../consts';
+import { getSortedPosts } from '../utils/posts';
 
-const allPosts = (await getCollection('blog')).sort((a, b) => {
-	const aDate = a.data.published_at || a.data.pubDate || new Date(0);
-	const bDate = b.data.published_at || b.data.pubDate || new Date(0);
-	return bDate.valueOf() - aDate.valueOf();
-});
-const posts = allPosts.slice(0, 3);
-const hasMore = allPosts.length > 3;
+const LATEST_COUNT = 3;
+
+const allPosts = await getSortedPosts();
+const latestPosts = allPosts.slice(0, LATEST_COUNT);
+const hasMore = allPosts.length > LATEST_COUNT;
 ---
 
 <Layout title={SITE_TITLE} description={SITE_DESCRIPTION}>
@@ -29,40 +28,7 @@ const hasMore = allPosts.length > 3;
 
 	<!-- 記事リスト -->
 	<h2 class="list-title">最新の記事</h2>
-	<ul class="post-list">
-		{posts.map((post) => {
-			const dateVal = post.data.published_at || post.data.pubDate || new Date();
-			const formattedDate = dateVal.toLocaleDateString("ja-JP", {
-				year: 'numeric',
-				month: '2-digit',
-				day: '2-digit'
-			});
-			const snippetText = post.data.snippet || post.data.description || "";
-			const tags = post.data.tag || [];
-			
-			return (
-				<li class="post-item">
-					<a href={`/posts/${post.slug}`} class="post-link">
-						<h3 class="post-title">{post.data.title}</h3>
-						<time class="post-date" datetime={dateVal.toISOString()}>
-							{formattedDate}
-						</time>
-						{snippetText && <p class="post-snippet">{snippetText}</p>}
-					</a>
-					{tags.length > 0 && (
-						<div class="tag-container">
-							<span class="tag-label">タグ:</span>
-							{tags.map((tag) => (
-								<a href={`/posts/search/${tag}`} class="tag-badge">
-									{tag}
-								</a>
-							))}
-						</div>
-					)}
-				</li>
-			);
-		})}
-	</ul>
+	<PostList posts={latestPosts} />
 
 	{hasMore && (
 		<div class="more-container">
@@ -122,82 +88,6 @@ const hasMore = allPosts.length > 3;
 		border-left: 4px solid #3b82f6;
 	}
 
-	.post-list {
-		list-style: none;
-		padding: 0;
-		margin: 0;
-		display: flex;
-		flex-direction: column;
-		gap: 1.25rem;
-		width: 100%;
-	}
-
-	.post-item {
-		background: #ffffff;
-		border: 1px solid #e2e8f0;
-		border-radius: 12px;
-		padding: 1.5rem;
-		box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.05);
-		transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
-		box-sizing: border-box;
-		overflow-wrap: break-word;
-		word-break: break-word;
-		width: 100%;
-	}
-
-	.post-item:hover {
-		transform: translateY(-3px);
-		box-shadow: 0 10px 20px -5px rgba(0, 0, 0, 0.08);
-		border-color: #bfdbfe;
-	}
-
-	.post-link {
-		text-decoration: none;
-		display: block;
-		color: inherit;
-	}
-
-	.post-title {
-		font-size: 1.35rem;
-		font-weight: 700;
-		color: #2563eb;
-		margin: 0 0 0.5rem 0;
-		line-height: 1.4;
-		transition: color 0.2s ease;
-		overflow-wrap: break-word;
-		word-break: break-word;
-	}
-
-	.post-item:hover .post-title {
-		color: #1d4ed8;
-		text-decoration: underline;
-	}
-
-	.post-date {
-		font-size: 0.9rem;
-		color: #64748b;
-		display: block;
-		margin-bottom: 0.75rem;
-	}
-
-	.post-snippet {
-		font-size: 1rem;
-		line-height: 1.5;
-		color: #475569;
-		margin: 0 0 1rem 0;
-		overflow-wrap: break-word;
-		word-break: break-word;
-	}
-
-	.tag-container {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.5rem;
-		align-items: center;
-		font-size: 0.9rem;
-		color: #64748b;
-	}
-
 	.more-container {
 		display: flex;
 		justify-content: flex-end;
@@ -224,30 +114,8 @@ const hasMore = allPosts.length > 3;
 		text-decoration: none !important;
 	}
 
-	.tag-label {
-		font-weight: 600;
-	}
-
-	.tag-badge {
-		background-color: #f1f5f9;
-		color: #475569;
-		padding: 0.2rem 0.6rem;
-		border-radius: 6px;
-		font-weight: 500;
-		text-decoration: none;
-		border: 1px solid #cbd5e1;
-		transition: all 0.2s ease;
-	}
-
-	.tag-badge:hover {
-		background-color: #3b82f6;
-		color: #ffffff;
-		border-color: #3b82f6;
-		transform: translateY(-1px);
-	}
-
 	@media (max-width: 640px) {
-		.about-card, .post-item {
+		.about-card {
 			padding: 1.25rem 1rem;
 		}
 		.about-title {
@@ -260,20 +128,6 @@ const hasMore = allPosts.length > 3;
 			font-size: 1.35rem;
 			margin-top: 1.5rem;
 			margin-bottom: 1rem;
-		}
-		.post-title {
-			font-size: 1.15rem;
-		}
-		.post-snippet {
-			font-size: 0.9rem;
-		}
-		.tag-container {
-			font-size: 0.85rem;
-			gap: 0.35rem;
-		}
-		.tag-badge {
-			padding: 0.15rem 0.5rem;
-			font-size: 0.8rem;
 		}
 		.more-container {
 			justify-content: stretch;

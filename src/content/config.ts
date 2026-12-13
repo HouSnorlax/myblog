@@ -2,17 +2,26 @@ import { defineCollection, z } from 'astro:content';
 
 const blog = defineCollection({
 	type: 'content',
-	schema: ({ image }) => z.object({
-		title: z.string(),
-		description: z.string().optional(),
-		snippet: z.string().optional(),
-		// Transform string to Date object
-		pubDate: z.coerce.date().optional(),
-		published_at: z.coerce.date().optional(),
-		updatedDate: z.coerce.date().optional(),
-		heroImage: image().optional(),
-		tag: z.array(z.string()).optional(),
-	}),
+	schema: ({ image }) =>
+		z
+			.object({
+				title: z.string(),
+				// 日付と要約は2通りの書き方ができる（記事では published_at と snippet を使っている）
+				published_at: z.coerce.date().optional(),
+				pubDate: z.coerce.date().optional(),
+				snippet: z.string().optional(),
+				description: z.string().optional(),
+				updatedDate: z.coerce.date().optional(),
+				heroImage: image().optional(),
+				tag: z.array(z.string()).default([]),
+			})
+			// どちらで書いても、コードからは date と snippet として読めるようにそろえる。
+			// 日付がない記事は 1970/01/01 扱いになり、一覧の最後に並ぶ
+			.transform(({ published_at, pubDate, snippet, description, ...data }) => ({
+				...data,
+				date: published_at ?? pubDate ?? new Date(0),
+				snippet: snippet || description || '',
+			})),
 });
 
 export const collections = { blog };

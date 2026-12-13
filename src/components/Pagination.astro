@@ -1,0 +1,109 @@
+---
+import type { Page } from 'astro';
+
+interface Props {
+	page: Page;
+	/** 1ページ目のURL。2ページ目以降は後ろに /2 のような番号が付く */
+	basePath: string;
+}
+
+const { page, basePath } = Astro.props;
+const { currentPage, lastPage, url } = page;
+---
+
+{lastPage > 1 && (
+	<nav class="pagination">
+		{url.prev ? (
+			<a href={url.prev} class="page-btn page-arrow">← 前へ</a>
+		) : (
+			<span class="page-btn page-disabled page-arrow">← 前へ</span>
+		)}
+
+		{Array.from({ length: lastPage }, (_, i) => i + 1).map((pageNum) => (
+			<a
+				href={pageNum === 1 ? basePath : `${basePath}/${pageNum}`}
+				class:list={['page-btn', { 'page-current': pageNum === currentPage }]}
+			>
+				{pageNum}
+			</a>
+		))}
+
+		{url.next ? (
+			<a href={url.next} class="page-btn page-arrow">次へ →</a>
+		) : (
+			<span class="page-btn page-disabled page-arrow">次へ →</span>
+		)}
+	</nav>
+)}
+
+<style>
+	.pagination {
+		display: flex;
+		justify-content: center;
+		align-items: center;
+		gap: 0.5rem;
+		margin-top: 3rem;
+		flex-wrap: wrap;
+	}
+
+	.page-btn {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-width: 2.5rem;
+		height: 2.5rem;
+		padding: 0 0.5rem;
+		border-radius: 8px;
+		background-color: #ffffff;
+		border: 1px solid #e2e8f0;
+		color: #475569;
+		text-decoration: none;
+		font-weight: 500;
+		font-size: 0.95rem;
+		transition: all 0.2s ease;
+		box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.05);
+		box-sizing: border-box;
+	}
+
+	.page-btn:hover:not(.page-disabled) {
+		border-color: #3b82f6;
+		color: #3b82f6;
+		transform: translateY(-1px);
+	}
+
+	.page-current {
+		background-color: #3b82f6;
+		border-color: #3b82f6;
+		color: #ffffff !important;
+		font-weight: 600;
+	}
+
+	.page-arrow {
+		padding: 0 0.75rem;
+	}
+
+	.page-disabled {
+		color: #cbd5e1;
+		border-color: #f1f5f9;
+		background-color: #f8fafc;
+		cursor: not-allowed;
+		box-shadow: none;
+	}
+
+	@media (max-width: 640px) {
+		.pagination {
+			gap: 0.35rem;
+			margin-top: 2rem;
+		}
+		.page-btn {
+			min-width: 2.25rem;
+			height: 2.25rem;
+			font-size: 0.85rem;
+			padding: 0 0.35rem;
+		}
+		.page-arrow {
+			padding: 0 0.5rem;
+			font-size: 0.85rem;
+		}
+	}
+</style>

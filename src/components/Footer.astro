@@ -1,4 +1,6 @@
 ---
+import { SITE_TITLE_EN } from '../consts';
+
 const today = new Date();
 ---
 
@@ -8,7 +10,7 @@ const today = new Date();
 </div>
 
 <footer>
-	&copy; {today.getFullYear()} MUHO's Blog. Built with Astro.
+	&copy; {today.getFullYear()} {SITE_TITLE_EN}. Built with Astro.
 </footer>
 
 <style>

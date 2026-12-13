@@ -1,0 +1,106 @@
+---
+import TagList from './TagList.astro';
+import { formatDate, type BlogEntry } from '../utils/posts';
+
+interface Props {
+	posts: BlogEntry[];
+}
+
+const { posts } = Astro.props;
+---
+
+<ul class="post-list">
+	{posts.map(({ slug, data }) => (
+		<li class="post-item">
+			<a href={`/posts/${slug}`} class="post-link">
+				<h3 class="post-title">{data.title}</h3>
+				<time class="post-date" datetime={data.date.toISOString()}>
+					{formatDate(data.date)}
+				</time>
+				{data.snippet && <p class="post-snippet">{data.snippet}</p>}
+			</a>
+			<TagList tags={data.tag} />
+		</li>
+	))}
+</ul>
+
+<style>
+	.post-list {
+		list-style: none;
+		padding: 0;
+		margin: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 1.25rem;
+		width: 100%;
+	}
+
+	.post-item {
+		background: #ffffff;
+		border: 1px solid #e2e8f0;
+		border-radius: 12px;
+		padding: 1.5rem;
+		box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.05);
+		transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+		box-sizing: border-box;
+		overflow-wrap: break-word;
+		word-break: break-word;
+		width: 100%;
+	}
+
+	.post-item:hover {
+		transform: translateY(-3px);
+		box-shadow: 0 10px 20px -5px rgba(0, 0, 0, 0.08);
+		border-color: #bfdbfe;
+	}
+
+	.post-link {
+		text-decoration: none;
+		display: block;
+		color: inherit;
+	}
+
+	.post-title {
+		font-size: 1.35rem;
+		font-weight: 700;
+		color: #2563eb;
+		margin: 0 0 0.5rem 0;
+		line-height: 1.4;
+		transition: color 0.2s ease;
+		overflow-wrap: break-word;
+		word-break: break-word;
+	}
+
+	.post-item:hover .post-title {
+		color: #1d4ed8;
+		text-decoration: underline;
+	}
+
+	.post-date {
+		font-size: 0.9rem;
+		color: #64748b;
+		display: block;
+		margin-bottom: 0.75rem;
+	}
+
+	.post-snippet {
+		font-size: 1rem;
+		line-height: 1.5;
+		color: #475569;
+		margin: 0 0 1rem 0;
+		overflow-wrap: break-word;
+		word-break: break-word;
+	}
+
+	@media (max-width: 640px) {
+		.post-item {
+			padding: 1.25rem 1rem;
+		}
+		.post-title {
+			font-size: 1.15rem;
+		}
+		.post-snippet {
+			font-size: 0.9rem;
+		}
+	}
+</style>

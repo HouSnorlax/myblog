@@ -1,0 +1,51 @@
+---
+import type { Page } from 'astro';
+import Layout from './Layout.astro';
+import BackLink from '../components/BackLink.astro';
+import Pagination from '../components/Pagination.astro';
+import PostList from '../components/PostList.astro';
+import { SITE_TITLE } from '../consts';
+import type { BlogEntry } from '../utils/posts';
+
+interface Props {
+	title: string;
+	/** 見出し。省略すると title と同じになる */
+	heading?: string;
+	description: string;
+	page: Page<BlogEntry>;
+	/** 1ページ目のURL */
+	basePath: string;
+}
+
+const { title, heading = title, description, page, basePath } = Astro.props;
+const { currentPage, lastPage } = page;
+---
+
+<Layout title={`${title} (ページ ${currentPage}) - ${SITE_TITLE}`} description={description}>
+	<BackLink label="ホームに戻る" />
+
+	<h2 class="list-title">{heading} {lastPage > 1 && `(${currentPage} / ${lastPage} ページ)`}</h2>
+	<PostList posts={page.data} />
+	<Pagination page={page} basePath={basePath} />
+</Layout>
+
+<style>
+	.list-title {
+		font-size: 1.75rem;
+		font-weight: 700;
+		color: #1e293b;
+		margin-top: 0;
+		margin-bottom: 1.5rem;
+		padding-left: 0.5rem;
+		border-left: 4px solid #3b82f6;
+		overflow-wrap: break-word;
+		word-break: break-word;
+	}
+
+	@media (max-width: 640px) {
+		.list-title {
+			font-size: 1.35rem;
+			margin-bottom: 1rem;
+		}
+	}
+</style>

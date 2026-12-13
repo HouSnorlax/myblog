@@ -1,63 +1,18 @@
 import { defineConfig } from 'astro/config';
 import mdx from '@astrojs/mdx';
-
-function remarkBracketRuby() {
-	return (tree) => {
-		function visit(node) {
-			if (!node || typeof node !== 'object') return;
-			if (Array.isArray(node.children)) {
-				const newChildren = [];
-				for (const child of node.children) {
-					if (child.type === 'text' && child.value) {
-						const regex = /\[([^\]]+)\]\{([^}]+)\}/g;
-						if (regex.test(child.value)) {
-							let lastIndex = 0;
-							let match;
-							regex.lastIndex = 0;
-							while ((match = regex.exec(child.value)) !== null) {
-								if (match.index > lastIndex) {
-									newChildren.push({
-										type: 'text',
-										value: child.value.slice(lastIndex, match.index),
-									});
-								}
-								newChildren.push({
-									type: 'html',
-									value: `<ruby>${match[1]}<rt>${match[2]}</rt></ruby>`,
-								});
-								lastIndex = regex.lastIndex;
-							}
-							if (lastIndex < child.value.length) {
-								newChildren.push({
-									type: 'text',
-									value: child.value.slice(lastIndex),
-								});
-							}
-						} else {
-							newChildren.push(child);
-						}
-					} else {
-						visit(child);
-						newChildren.push(child);
-					}
-				}
-				node.children = newChildren;
-			}
-		}
-		visit(tree);
-	};
-}
+import sitemap from '@astrojs/sitemap';
+import remarkBracketRuby from './src/plugins/remark-bracket-ruby.mjs';
 
 // https://astro.build/config
 export default defineConfig({
 	site: 'https://muho.muho.workers.dev',
 	markdown: {
+		// mdx() にもこの設定が引き継がれる
 		remarkPlugins: [remarkBracketRuby],
 	},
 	integrations: [
-		mdx({
-			remarkPlugins: [remarkBracketRuby],
-		}),
+		mdx(),
+		// 3.6.1 以降は Astro 5 が必要でビルドが失敗するため、package.json で 3.6.0 に固定している
+		sitemap(),
 	],
 });
-
