@@ -4,6 +4,7 @@ import { render } from 'astro:content';
 import Layout from '../../layouts/Layout.astro';
 import Article from '../../components/Article.astro';
 import BackLink from '../../components/BackLink.astro';
+import TableOfContents from '../../components/TableOfContents.astro';
 import { SITE_TITLE_EN } from '../../consts';
 import { getSortedPosts, type BlogEntry } from '../../utils/posts';
 
@@ -31,7 +32,10 @@ interface Props {
 
 const { post, prevPost, nextPost } = Astro.props;
 const { title, date, snippet, tag, heroImage } = post.data;
-const { Content } = await render(post);
+const { Content, headings } = await render(post);
+
+// 目次に載せる見出し（### まで）。1つだけなら目次は要らないので出さない
+const tocHeadings = headings.filter((h) => h.depth <= 3);
 ---
 
 <Layout
@@ -39,6 +43,8 @@ const { Content } = await render(post);
 	description={snippet}
 	image={heroImage ?? `/og/${post.id}.png`}
 >
+	{tocHeadings.length >= 2 && <TableOfContents slot="aside" headings={tocHeadings} />}
+
 	<BackLink />
 
 	<Article title={title} date={date} tags={tag}>

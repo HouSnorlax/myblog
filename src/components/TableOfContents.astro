@@ -1,0 +1,79 @@
+---
+import type { MarkdownHeading } from 'astro';
+
+interface Props {
+	/** 目次に載せる見出し（render(post) が返す headings から選んだもの） */
+	headings: MarkdownHeading[];
+}
+
+const items = Astro.props.headings;
+// 記事でいちばん大きい見出しを字下げなしにする
+const topDepth = Math.min(...items.map((h) => h.depth));
+---
+
+<nav class="toc" aria-label="目次">
+	<h3 class="toc-title">目次</h3>
+	<ol class="toc-list">
+		{items.map((h) => (
+			<li class="toc-item" style={`--toc-level: ${h.depth - topDepth}`}>
+				<a href={`#${h.slug}`} class="toc-link">{h.text}</a>
+			</li>
+		))}
+	</ol>
+</nav>
+
+<style>
+	/* サイドバーのウィジェットと同じ見た目 */
+	.toc {
+		background: #ffffff;
+		border: 1px solid #e2e8f0;
+		border-radius: 10px;
+		padding: 1rem;
+		box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.04);
+		box-sizing: border-box;
+		/* 見出しが多くても画面からはみ出さないように（上の余白 1.5rem は Layout.astro の .layout-aside の top） */
+		max-height: calc(100vh - 3rem);
+		overflow-y: auto;
+	}
+
+	.toc-title {
+		font-size: 0.9rem;
+		font-weight: 700;
+		color: #1e293b;
+		margin: 0 0 0.75rem 0;
+		padding-bottom: 0.35rem;
+		border-bottom: 2px solid #3b82f6;
+		display: inline-block;
+		letter-spacing: 0.02em;
+	}
+
+	.toc-list {
+		list-style: none;
+		padding: 0;
+		margin: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 0.15rem;
+	}
+
+	.toc-item {
+		padding-left: calc(var(--toc-level) * 0.85rem);
+	}
+
+	.toc-link {
+		display: block;
+		font-size: 0.82rem;
+		line-height: 1.45;
+		color: #475569;
+		text-decoration: none;
+		padding: 0.3rem 0.5rem;
+		border-radius: 6px;
+		overflow-wrap: anywhere;
+		transition: background-color 0.2s ease, color 0.2s ease;
+	}
+
+	.toc-link:hover {
+		background-color: #eff6ff;
+		color: #2563eb;
+	}
+</style>

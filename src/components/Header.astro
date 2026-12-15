@@ -31,8 +31,8 @@ import { SITE_TITLE } from '../consts';
 		box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
 		width: 100%;
 		box-sizing: border-box;
-		position: sticky;
-		top: 0;
+		/* スクロールで一緒に流れる（以前の sticky は body の overflow-x: hidden で効いていなかった。今の見た目のまま） */
+		position: relative;
 		z-index: 100;
 	}
 

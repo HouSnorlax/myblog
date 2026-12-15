@@ -84,6 +84,8 @@ const { title, date, datePrefix = '', tags = [], linkTags = true } = Astro.props
 		margin-bottom: 1rem;
 		overflow-wrap: break-word;
 		word-break: break-word;
+		/* 目次から飛んだとき、見出しが画面の上端にくっつかないように */
+		scroll-margin-top: 1.5rem;
 	}
 
 	.article-body :global(h1) { font-size: 1.6rem; border-bottom: 1px solid #e2e8f0; padding-bottom: 0.5rem; }

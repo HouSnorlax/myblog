@@ -12,6 +12,10 @@ interface Props {
 }
 
 const { title, description, image } = Astro.props;
+// 右側の欄（記事の目次）。中身があるページでだけ、広い画面でスペーサーの代わりに表示する。
+// {条件 && <X slot="aside" />} で渡すと、条件が偽でも Astro.slots.has は true になるので、描いた結果で判断する
+const asideHtml = Astro.slots.has('aside') ? await Astro.slots.render('aside') : '';
+const hasAside = asideHtml.trim() !== '';
 ---
 
 <!doctype html>
@@ -34,6 +38,14 @@ const { title, description, image } = Astro.props;
 				display: flex;
 				flex-direction: column;
 				min-height: 100vh;
+			}
+
+			/* hidden は position: sticky（記事の目次）を効かなくするので、対応しているブラウザーでは clip を使う。
+			   同じ規則に 2 つ並べると、ビルドの圧縮で hidden が消えて古い iOS（15 以前）で効かなくなるので分けて書く */
+			@supports (overflow-x: clip) {
+				body {
+					overflow-x: clip;
+				}
 			}
 
 			.layout-container {
@@ -73,6 +85,33 @@ const { title, description, image } = Astro.props;
 				min-width: 0;
 				box-sizing: border-box;
 				pointer-events: none;
+			}
+
+			.layout-aside {
+				display: none;
+			}
+
+			/* 右側の欄は、本文の幅を十分に取れる画面でだけ出す。それより狭い画面は今までどおり */
+			@media (min-width: 1200px) {
+				.layout-aside {
+					display: block;
+					width: 220px;
+					flex-shrink: 0;
+					box-sizing: border-box;
+					/* スクロールしても、画面の上端の近くに残す */
+					position: sticky;
+					top: 1.5rem;
+				}
+
+				.layout-container.has-aside .layout-spacer {
+					display: none;
+				}
+
+				/* 右側の欄の分、本文の幅を縮める */
+				.layout-container.has-aside .layout-main {
+					flex-shrink: 1;
+					min-width: 0;
+				}
 			}
 
 			@media (max-width: 1120px) {
@@ -156,7 +195,7 @@ const { title, description, image } = Astro.props;
 	</head>
 	<body>
 		<Header />
-		<div class="layout-container">
+		<div class:list={['layout-container', { 'has-aside': hasAside }]}>
 			<aside class="layout-sidebar" id="sidebar-drawer" aria-label="サイドメニュー">
 				<Sidebar />
 			</aside>
@@ -164,6 +203,11 @@ const { title, description, image } = Astro.props;
 			<main class="layout-main">
 				<slot />
 			</main>
+			{hasAside && (
+				<div class="layout-aside">
+					<Fragment set:html={asideHtml} />
+				</div>
+			)}
 			<div class="layout-spacer" aria-hidden="true"></div>
 		</div>
 		<Footer />

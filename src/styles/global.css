@@ -37,6 +37,13 @@ body {
 	max-width: 100%;
 	overflow-x: hidden;
 }
+/* hidden は position: sticky（記事の目次）を効かなくするので、対応しているブラウザーでは clip を使う。
+   同じ規則に 2 つ並べると、ビルドの圧縮で hidden が消えて古い iOS（15 以前）で効かなくなるので分けて書く */
+@supports (overflow-x: clip) {
+	body {
+		overflow-x: clip;
+	}
+}
 main {
 	width: 100%;
 	max-width: 768px;
