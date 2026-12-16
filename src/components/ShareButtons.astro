@@ -1,0 +1,118 @@
+---
+// 記事を SNS で共有するボタン。外部のスクリプトは読み込まず、各サービスの投稿画面へのリンクにする
+// （表示が遅くならず、Content-Security-Policy も変えずに済む）
+import { SITE_TITLE } from '../consts';
+
+interface Props {
+	title: string;
+	/** 記事の URL（https から始まる形） */
+	url: string;
+}
+
+const { title, url } = Astro.props;
+const text = `${title} - ${SITE_TITLE}`;
+const links = [
+	// X の公式の共有用 URL（https://docs.x.com/x-for-websites/post-button/guides/web-intent）
+	{ id: 'x', label: 'X', href: `https://x.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodeURIComponent(url)}` },
+	// Bluesky は本文だけを渡せる。URL は本文の中でリンクになる
+	{ id: 'bsky', label: 'Bluesky', href: `https://bsky.app/intent/compose?text=${encodeURIComponent(`${text}\n${url}`)}` },
+	{ id: 'line', label: 'LINE', href: `https://social-plugins.line.me/lineit/share?url=${encodeURIComponent(url)}` },
+];
+---
+
+<div class="share" role="group" aria-label="この記事をシェア">
+	<span class="share-label">シェア</span>
+	<div class="share-buttons">
+		{links.map(({ id, label, href }) => (
+			<a class={`share-button share-${id}`} href={href} target="_blank" rel="noopener noreferrer">{label}</a>
+		))}
+		<button class="share-button share-copy" type="button" data-url={url} hidden>リンクをコピー</button>
+	</div>
+</div>
+
+<script>
+	// リンクのコピーは、使えるブラウザーでだけボタンを出す
+	for (const button of document.querySelectorAll<HTMLButtonElement>('.share-copy')) {
+		if (!navigator.clipboard) continue;
+		const label = button.textContent ?? '';
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		button.hidden = false;
+		button.addEventListener('click', async () => {
+			try {
+				await navigator.clipboard.writeText(button.dataset.url || location.href);
+				button.textContent = 'コピーしました';
+			} catch {
+				button.textContent = 'コピーできませんでした';
+			}
+			clearTimeout(timer);
+			timer = setTimeout(() => {
+				button.textContent = label;
+			}, 2000);
+		});
+	}
+</script>
+
+<style>
+	.share {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem 0.75rem;
+		margin-top: 1.25rem;
+	}
+
+	.share-label {
+		font-size: 0.9rem;
+		font-weight: 600;
+		color: #64748b;
+	}
+
+	.share-buttons {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+	}
+
+	.share-button {
+		display: inline-flex;
+		align-items: center;
+		padding: 0.4rem 0.95rem;
+		font: inherit;
+		font-size: 0.85rem;
+		font-weight: 600;
+		line-height: 1.4;
+		color: #ffffff;
+		border: none;
+		border-radius: 999px;
+		text-decoration: none;
+		cursor: pointer;
+		transition: filter 0.2s ease, transform 0.2s ease;
+	}
+
+	/* 薄くすると白い文字が読みにくくなるので、マウスを載せたときは少し暗くする */
+	.share-button:hover {
+		filter: brightness(0.85);
+		transform: translateY(-1px);
+	}
+
+	.share-button[hidden] {
+		display: none;
+	}
+
+	/* 白い文字が読みやすい濃さ（コントラスト比 4.5 以上）にした各サービスの色 */
+	.share-x {
+		background: #0f1419;
+	}
+
+	.share-bsky {
+		background: #0a6ee0;
+	}
+
+	.share-line {
+		background: #00843d;
+	}
+
+	.share-copy {
+		background: #64748b;
+	}
+</style>

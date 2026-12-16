@@ -13,7 +13,8 @@ const { posts } = Astro.props;
 	{posts.map(({ id, data }) => (
 		<li class="post-item">
 			<a href={`/posts/${id}`} class="post-link">
-				<h3 class="post-title">{data.title}</h3>
+				{/* 下書きは本番のビルドに入らないので、この印は npm run dev でだけ出る */}
+				<h3 class="post-title">{data.draft && <span class="draft-badge">下書き</span>}{data.title}</h3>
 				<time class="post-date" datetime={data.date.toISOString()}>
 					{formatDate(data.date)}
 				</time>
@@ -74,6 +75,19 @@ const { posts } = Astro.props;
 	.post-item:hover .post-title {
 		color: #1d4ed8;
 		text-decoration: underline;
+	}
+
+	.draft-badge {
+		display: inline-block;
+		margin-right: 0.5rem;
+		padding: 0.1rem 0.55rem;
+		font-size: 0.8rem;
+		font-weight: 700;
+		vertical-align: middle;
+		color: #78350f;
+		background: #fef3c7;
+		border: 1px dashed #d97706;
+		border-radius: 999px;
 	}
 
 	.post-date {

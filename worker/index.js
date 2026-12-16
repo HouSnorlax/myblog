@@ -9,6 +9,8 @@
 // - コメントは JSON の文字列として返すだけで、HTML は組み立てない。表示側も textContent で文字として入れる
 // - 秘密の値（Turnstile の秘密鍵、送信元の目印を作る鍵）がなければ投稿を受け付けない
 // - ここから保存するコメントは常に訪問者のもの（owner = 0）。管理人のコメントは npm run comments -- post でだけ書ける
+// - 新着コメントは、秘密の値 DISCORD_WEBHOOK_URL があれば Discord に知らせる（メンションはしない）。
+//   知らせるだけで、削除などの操作は Discord からはできない
 
 import { POST_ID_PATTERN, TURNSTILE_ACTION, cleanBody, cleanName, duplicateKey } from './rules.js';
 
@@ -30,6 +32,8 @@ const SENDER_KEEP_MS = 2 * 24 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
 const SITEVERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
+/** 新着コメントの通知先として認める Discord の Webhook のホスト */
+const DISCORD_HOSTS = new Set(['discord.com', 'discordapp.com', 'ptb.discord.com', 'canary.discord.com']);
 
 const INVALID = '送信内容が正しくありません';
 
@@ -82,7 +86,7 @@ export default {
 			}
 		}
 		if (url.pathname.startsWith('/api/')) return json({ error: '見つかりません' }, 404);
-		// どのファイルにも当てはまらなかったリクエスト。ファイルの配信に任せる（今までどおり 404 になる）
+		// それ以外はファイルの配信に任せる（当てはまるファイルがなければ、404.html を状態 404 で返す）
 		return env.ASSETS.fetch(request);
 	},
 };
@@ -138,7 +142,8 @@ async function postComment(request, env, ctx) {
 	const body = cleanBody(data.body);
 	if (body.error !== undefined) return json({ error: body.error }, 400);
 
-	if (!(await acceptsComments(env, request.url, post))) return json({ error: '記事が見つかりません' }, 404);
+	const page = await commentPage(env, request.url, post);
+	if (!page) return json({ error: '記事が見つかりません' }, 404);
 
 	// Turnstile の確認を通ったものだけがデータベースまで進む
 	const ip = request.headers.get('CF-Connecting-IP') ?? '';
@@ -166,6 +171,7 @@ async function postComment(request, env, ctx) {
 	}
 
 	ctx.waitUntil(cleanup(env, now));
+	ctx.waitUntil(notifyDiscord(env, post, page.title, saved));
 	return json({ comment: toPublic(saved) }, 201);
 }
 
@@ -232,17 +238,106 @@ async function readBody(request, limit) {
 
 /**
  * その記事のページに、この記事のコメント欄があるか（ビルドしたファイルを見る）。
+ * あれば記事の題名（通知に使う）を返し、なければ null。
  * 記事一覧の 2 ページ目（/posts/2/）のような、記事ではないページには書き込ませない
  */
-async function acceptsComments(env, requestUrl, post) {
+async function commentPage(env, requestUrl, post) {
 	const res = await env.ASSETS.fetch(new Request(new URL(`/posts/${post}/`, requestUrl)));
 	if (res.status !== 200) {
 		await res.body?.cancel();
-		return false;
+		return null;
 	}
 	// コメント欄（src/components/Comments.astro）に付けた data-post を探す。
-	// post は英小文字・数字・-・_ だけなので、そのまま属性の値として探せる
-	return (await res.text()).includes(`data-post="${post}"`);
+	// post は英小文字・数字・-・_ だけなので、そのまま属性の値として探せる（正規表現にもそのまま入れられる）
+	const html = await res.text();
+	if (!html.includes(`data-post="${post}"`)) return null;
+	// 通知に載せる題名は、data-post のすぐ後の data-title から読む（見つからなければ記事名）
+	const match = new RegExp(`\\sdata-post="${post}"\\s+data-title="([^"]*)"`).exec(html);
+	return { title: match ? decodeHtml(match[1]) : post };
+}
+
+const HTML_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+
+/** HTML の属性の値に書かれた文字参照（&#38; や &amp; など）を元の文字に戻す */
+function decodeHtml(text) {
+	return text.replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|(amp|lt|gt|quot|apos));/gi, (whole, dec, hex, name) => {
+		if (name) return HTML_ENTITIES[name.toLowerCase()];
+		const code = dec ? Number(dec) : parseInt(hex, 16);
+		return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+	});
+}
+
+/**
+ * 新しいコメントを Discord に知らせる（秘密の値 DISCORD_WEBHOOK_URL を登録したときだけ）。
+ * @everyone などのメンションは働かせない。失敗してもコメントの投稿には影響しない
+ */
+async function notifyDiscord(env, post, title, saved) {
+	try {
+		const webhook = discordWebhook(env.DISCORD_WEBHOOK_URL);
+		if (!webhook) return;
+		const payload = {
+			username: 'ブログのコメント',
+			allowed_mentions: { parse: [] },
+			embeds: [
+				{
+					title: truncate(`「${title}」に新しいコメント`, 256),
+					url: `${new URL(env.SITE_ORIGIN).origin}/posts/${post}/#post-comments`,
+					author: { name: saved.name },
+					description: escapeMarkdown(saved.body),
+					color: 0x2563eb,
+					footer: { text: `#${saved.id}（消すとき: npm run comments -- delete ${saved.id}）` },
+					timestamp: new Date(saved.created_at).toISOString(),
+				},
+			],
+		};
+		const res = await fetch(webhook, {
+			method: 'POST',
+			// User-Agent は Discord が求める形（DiscordBot (URL, 版)）にする
+			headers: { 'Content-Type': 'application/json', 'User-Agent': `DiscordBot (${new URL(env.SITE_ORIGIN).origin}, 1.0)` },
+			body: JSON.stringify(payload),
+			signal: AbortSignal.timeout(10_000),
+		});
+		if (!res.ok) console.error(`discord notification failed: HTTP ${res.status}`);
+		await res.body?.cancel();
+	} catch (err) {
+		// エラーの文に Webhook の URL（秘密の値）が入ることがあるので、種類だけを記録する
+		console.error('discord notification failed:', err instanceof Error ? err.name : 'error');
+	}
+}
+
+/** DISCORD_WEBHOOK_URL が Discord の Webhook の URL なら、その URL を返す。違えば null（ほかの宛先には送らない） */
+function discordWebhook(value) {
+	if (typeof value !== 'string' || value.trim() === '') return null;
+	let url;
+	try {
+		url = new URL(value.trim());
+	} catch {
+		console.error('DISCORD_WEBHOOK_URL is not a URL');
+		return null;
+	}
+	if (
+		url.protocol !== 'https:' ||
+		url.port !== '' ||
+		url.username !== '' ||
+		url.password !== '' ||
+		!DISCORD_HOSTS.has(url.hostname) ||
+		!/^\/api\/(?:v\d+\/)?webhooks\/\d+\/[\w-]+\/?$/.test(url.pathname)
+	) {
+		console.error('DISCORD_WEBHOOK_URL is not a Discord webhook URL');
+		return null;
+	}
+	return url.href;
+}
+
+/** Discord で書式として読まれる記号の前に \ を付け、書かれたとおりの文字で表示させる */
+function escapeMarkdown(text) {
+	return text.replace(/[\\`*_~|>#\-[\]()<]/g, '\\$&');
+}
+
+/** 長さの上限（文字数）に収める */
+function truncate(text, max) {
+	const chars = Array.from(text);
+	return chars.length <= max ? text : `${chars.slice(0, max - 1).join('')}…`;
 }
 
 async function verifyTurnstile(env, token, ip) {

@@ -1,0 +1,103 @@
+---
+// トップページのお知らせ。記事の frontmatter の notice と notice_until から作る（src/utils/posts.ts の activeNotices）
+import type { Notice } from '../utils/posts';
+
+interface Props {
+	notices: Notice[];
+}
+
+const { notices } = Astro.props;
+---
+
+{notices.length > 0 && (
+	<div class="notices" data-role="notices">
+		{notices.map(({ id, text, until }) => (
+			<a class="notice" href={`/posts/${id}`} data-until={until?.valueOf()}>
+				<span class="notice-label">お知らせ</span>
+				<span class="notice-text">{text}</span>
+				<span class="notice-arrow" aria-hidden="true">→</span>
+			</a>
+		))}
+	</div>
+)}
+
+<script>
+	// ビルドした後で期限が過ぎたお知らせを隠す（期限切れのものは、次のビルドからはそもそも出さない）
+	const box = document.querySelector<HTMLElement>('[data-role="notices"]');
+	if (box) {
+		for (const notice of box.querySelectorAll<HTMLElement>('.notice[data-until]')) {
+			if (Date.now() >= Number(notice.dataset.until)) notice.remove();
+		}
+		if (!box.querySelector('.notice')) box.remove();
+	}
+</script>
+
+<style>
+	.notices {
+		display: flex;
+		flex-direction: column;
+		gap: 0.75rem;
+		margin-bottom: 1.5rem;
+	}
+
+	.notice {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+		padding: 0.9rem 1.25rem;
+		background: #fffbeb;
+		border: 1px solid #fcd34d;
+		border-radius: 12px;
+		text-decoration: none;
+		color: #78350f;
+		box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.05);
+		transition: transform 0.2s ease, box-shadow 0.2s ease;
+		overflow-wrap: break-word;
+		word-break: break-word;
+	}
+
+	.notice:hover {
+		transform: translateY(-2px);
+		box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.06);
+	}
+
+	.notice-label {
+		flex-shrink: 0;
+		padding: 0.15rem 0.6rem;
+		font-size: 0.8rem;
+		font-weight: 700;
+		color: #ffffff;
+		background: #b45309;
+		border-radius: 999px;
+	}
+
+	.notice-text {
+		flex: 1;
+		min-width: 0;
+		font-size: 1rem;
+		font-weight: 600;
+		line-height: 1.5;
+		/* 最後の行が 1〜2 文字だけにならないように折り返す（対応していないブラウザーでは今までどおり） */
+		text-wrap: pretty;
+	}
+
+	.notice:hover .notice-text {
+		text-decoration: underline;
+	}
+
+	.notice-arrow {
+		flex-shrink: 0;
+		font-weight: 700;
+	}
+
+	@media (max-width: 640px) {
+		.notice {
+			padding: 0.75rem 1rem;
+			gap: 0.6rem;
+		}
+
+		.notice-text {
+			font-size: 0.92rem;
+		}
+	}
+</style>

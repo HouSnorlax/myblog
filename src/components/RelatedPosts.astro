@@ -1,0 +1,108 @@
+---
+// 記事の下に出す関連記事（選び方は src/utils/posts.ts の relatedPosts）。1件もなければ何も出さない
+import { formatDate, type BlogEntry } from '../utils/posts';
+
+interface Props {
+	posts: BlogEntry[];
+}
+
+const { posts } = Astro.props;
+---
+
+{posts.length > 0 && (
+	<section class="related" aria-labelledby="related-title">
+		<h2 class="related-title" id="related-title">関連記事</h2>
+		<ul class="related-list">
+			{posts.map(({ id, data }) => (
+				<li>
+					<a href={`/posts/${id}`} class="related-link">
+						<span class="related-post-title">{data.title}</span>
+						<time class="related-date" datetime={data.date.toISOString()}>{formatDate(data.date)}</time>
+					</a>
+				</li>
+			))}
+		</ul>
+	</section>
+)}
+
+<style>
+	.related {
+		margin-top: 2rem;
+		width: 100%;
+		box-sizing: border-box;
+		background: #ffffff;
+		border: 1px solid #e2e8f0;
+		border-radius: 12px;
+		padding: 1.5rem 2rem;
+		box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -1px rgba(0, 0, 0, 0.03);
+	}
+
+	.related-title {
+		font-size: 1.25rem;
+		font-weight: 700;
+		color: #1e293b;
+		margin: 0 0 0.75rem;
+		padding-bottom: 0.5rem;
+		border-bottom: 1px solid #e2e8f0;
+	}
+
+	.related-list {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+
+	.related-list li + li {
+		border-top: 1px solid #f1f5f9;
+	}
+
+	.related-link {
+		display: flex;
+		justify-content: space-between;
+		align-items: baseline;
+		gap: 0.25rem 1rem;
+		padding: 0.65rem 0;
+		text-decoration: none;
+	}
+
+	.related-post-title {
+		font-size: 0.98rem;
+		font-weight: 500;
+		color: #1e293b;
+		line-height: 1.5;
+		overflow-wrap: break-word;
+		word-break: break-word;
+		min-width: 0;
+	}
+
+	.related-link:hover .related-post-title {
+		color: #2563eb;
+		text-decoration: underline;
+	}
+
+	.related-date {
+		flex-shrink: 0;
+		font-size: 0.85rem;
+		color: #64748b;
+	}
+
+	@media (max-width: 640px) {
+		.related {
+			margin-top: 1.5rem;
+			padding: 1.25rem 1rem;
+		}
+
+		.related-link {
+			flex-direction: column;
+			align-items: flex-start;
+		}
+
+		.related-post-title {
+			font-size: 0.92rem;
+		}
+
+		.related-date {
+			font-size: 0.8rem;
+		}
+	}
+</style>

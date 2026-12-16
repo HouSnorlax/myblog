@@ -16,6 +16,11 @@ const blog = defineCollection({
 				updatedDate: z.coerce.date().optional(),
 				heroImage: image().optional(),
 				tag: z.array(z.string()).default([]),
+				// true の記事は本番のビルドに入れない（npm run dev では「下書き」の印付きで見られる）
+				draft: z.boolean().default(false),
+				// トップページに出すお知らせ。記事へのリンクになる。notice_until の日（日本時間）の終わりまで出す
+				notice: z.string().optional(),
+				notice_until: z.coerce.date().optional(),
 			})
 			// どちらで書いても、コードからは date と snippet として読めるようにそろえる。
 			// 日付がない記事は 1970/01/01 扱いになり、一覧の最後に並ぶ

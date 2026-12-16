@@ -5,22 +5,32 @@ import Layout from '../../layouts/Layout.astro';
 import Article from '../../components/Article.astro';
 import BackLink from '../../components/BackLink.astro';
 import Comments from '../../components/Comments.astro';
+import RelatedPosts from '../../components/RelatedPosts.astro';
+import ShareButtons from '../../components/ShareButtons.astro';
 import TableOfContents from '../../components/TableOfContents.astro';
 import { SITE_TITLE_EN } from '../../consts';
-import { getSortedPosts, type BlogEntry } from '../../utils/posts';
+import { getSortedPosts, relatedPosts, type BlogEntry } from '../../utils/posts';
 
 export const getStaticPaths = (async () => {
 	const posts = await getSortedPosts();
 
 	// posts は新しい順なので、1つ後ろが古い記事、1つ前が新しい記事になる
-	return posts.map((post, index) => ({
-		params: { slug: post.id },
-		props: {
-			post,
-			prevPost: posts[index + 1],
-			nextPost: posts[index - 1],
-		},
-	}));
+	return posts.map((post, index) => {
+		const prevPost = posts[index + 1];
+		const nextPost = posts[index - 1];
+		return {
+			params: { slug: post.id },
+			props: {
+				post,
+				prevPost,
+				nextPost,
+				// 前後の記事はすぐ上に出ているので、関連記事には入れない
+				related: relatedPosts(post, posts, {
+					exclude: [prevPost, nextPost].flatMap((p) => (p ? [p.id] : [])),
+				}),
+			},
+		};
+	});
 }) satisfies GetStaticPaths;
 
 interface Props {
@@ -29,14 +39,18 @@ interface Props {
 	prevPost?: BlogEntry;
 	/** 1つ新しい記事 */
 	nextPost?: BlogEntry;
+	related: BlogEntry[];
 }
 
-const { post, prevPost, nextPost } = Astro.props;
-const { title, date, snippet, tag, heroImage } = post.data;
+const { post, prevPost, nextPost, related } = Astro.props;
+const { title, date, snippet, tag, heroImage, draft } = post.data;
 const { Content, headings } = await render(post);
 
 // 目次に載せる見出し（### まで）。1つだけなら目次は要らないので出さない
 const tocHeadings = headings.filter((h) => h.depth <= 3);
+
+// シェアする URL。ページの canonical と同じ、末尾に / が付いた形にする
+const shareUrl = new URL(`/posts/${post.id}/`, Astro.site).href;
 ---
 
 <Layout
@@ -48,8 +62,12 @@ const tocHeadings = headings.filter((h) => h.depth <= 3);
 
 	<BackLink />
 
+	{/* 下書きは本番のビルドに入らないので、この表示は npm run dev でだけ出る */}
+	{draft && <p class="draft-banner">下書きです。公開されるサイトには出ません（frontmatter の draft: true を消すと公開されます）</p>}
+
 	<Article title={title} date={date} tags={tag}>
 		<Content />
+		<ShareButtons slot="footer" title={title} url={shareUrl} />
 	</Article>
 
 	{(prevPost || nextPost) && (
@@ -73,10 +91,23 @@ const tocHeadings = headings.filter((h) => h.depth <= 3);
 		</nav>
 	)}
 
-	<Comments post={post.id} />
+	<RelatedPosts posts={related} />
+
+	<Comments post={post.id} title={title} />
 </Layout>
 
 <style>
+	.draft-banner {
+		margin: 0 0 1rem;
+		padding: 0.75rem 1rem;
+		font-size: 0.95rem;
+		font-weight: 600;
+		color: #78350f;
+		background: #fef3c7;
+		border: 1px dashed #d97706;
+		border-radius: 8px;
+	}
+
 	/* 前後の記事ナビゲーション */
 	.post-navigation {
 		display: grid;

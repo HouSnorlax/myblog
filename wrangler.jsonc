@@ -12,7 +12,9 @@
 		"directory": "./dist",
 		"binding": "ASSETS",
 		// /api/ で始まる URL だけプログラムに回す。ほかはファイルをそのまま返す
-		"run_worker_first": ["/api/*"]
+		"run_worker_first": ["/api/*"],
+		// どのファイルにも当てはまらない URL には、dist/404.html（src/pages/404.astro）を状態 404 で返す
+		"not_found_handling": "404-page"
 	},
 	// コメントを保存するデータベース。表は migrations/ の SQL で作る
 	"d1_databases": [
@@ -23,7 +25,8 @@
 			"migrations_dir": "migrations"
 		}
 	],
-	// 公開してよい設定。秘密の値（TURNSTILE_SECRET_KEY と SENDER_SECRET）は wrangler secret put で登録する
+	// 公開してよい設定。秘密の値（TURNSTILE_SECRET_KEY と SENDER_SECRET、
+	// 新着コメントを Discord に知らせるときは DISCORD_WEBHOOK_URL も）は wrangler secret put で登録する
 	"vars": {
 		"SITE_ORIGIN": "https://muho.muho.workers.dev",
 		"TURNSTILE_SITE_KEY": "0x4AAAAAAGxMqbozrBJUSFIH"

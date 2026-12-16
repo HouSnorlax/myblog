@@ -1,18 +1,27 @@
 ---
 // 記事の下のコメント欄。表示と投稿は、ブラウザーから /api/comments（worker/index.js）を呼んで行う。
 // 投稿されたコメントは textContent で文字として入れるだけで、HTML としては扱わない。
-// サーバーは、ページにこの data-post があるかでコメントを受け付ける記事かどうかを見分ける
+// サーバーは、ページにこの data-post があるかでコメントを受け付ける記事かどうかを見分け、
+// data-title を新着コメントの通知（Discord）に記事の題名として載せる
 import { BODY_MAX, DEFAULT_NAME, NAME_MAX } from '../../worker/rules.js';
 
 interface Props {
 	/** 記事の URL 名（post.id） */
 	post: string;
+	/** 記事の題名 */
+	title: string;
 }
 
-const { post } = Astro.props;
+const { post, title } = Astro.props;
 ---
 
-<section class="comments" id="post-comments" data-post={post} aria-labelledby="post-comments-title">
+<section
+	class="comments"
+	id="post-comments"
+	data-post={post}
+	data-title={title}
+	aria-labelledby="post-comments-title"
+>
 	<h2 class="comments-title" id="post-comments-title">コメント</h2>
 
 	<p class="comments-status" data-role="status"></p>

@@ -25,8 +25,10 @@ function parseArticle(filePath) {
 
   const title = titleMatch ? titleMatch[1].trim().replace(/^["']|["']$/g, '') : '';
   const snippet = snippetMatch ? snippetMatch[1].trim().replace(/^["']|["']$/g, '') : '';
+  // 下書き（draft: true）。YAML では True や TRUE も true になる
+  const draft = /^draft:\s*(?:true|True|TRUE)\s*(?:#.*)?$/m.test(fm);
 
-  return { title, snippet };
+  return { title, snippet, draft };
 }
 
 async function main() {
@@ -42,6 +44,20 @@ async function main() {
       continue;
     }
 
+    const outputPath = path.join(publicOgDir, `${slug}.png`);
+
+    // 下書きの画像は作らない。public/ のファイルはそのまま公開されるので、題名と要約が見えてしまう。
+    // 公開した記事を下書きに戻したときのために、前に作った画像も消す
+    if (data.draft) {
+      if (fs.existsSync(outputPath)) {
+        fs.unlinkSync(outputPath);
+        console.log(`Removed: public/og/${slug}.png (draft)`);
+      } else {
+        console.log(`Skipped: ${file} (draft)`);
+      }
+      continue;
+    }
+
     const svg = renderNoteMinimalC1({
       title: data.title,
       snippet: data.snippet,
@@ -50,7 +66,6 @@ async function main() {
       iconBase64,
     });
 
-    const outputPath = path.join(publicOgDir, `${slug}.png`);
     await sharp(Buffer.from(svg)).png().toBuffer().then((buf) => {
       fs.writeFileSync(outputPath, buf);
     });

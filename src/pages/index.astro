@@ -1,9 +1,10 @@
 ---
 import Layout from '../layouts/Layout.astro';
 import Introduction from '../components/Introduction.astro';
+import NoticeList from '../components/NoticeList.astro';
 import PostList from '../components/PostList.astro';
 import { SITE_TITLE, SITE_DESCRIPTION } from '../consts';
-import { getSortedPosts } from '../utils/posts';
+import { activeNotices, getSortedPosts } from '../utils/posts';
 
 const LATEST_COUNT = 3;
 
@@ -13,6 +14,9 @@ const hasMore = allPosts.length > LATEST_COUNT;
 ---
 
 <Layout title={SITE_TITLE} description={SITE_DESCRIPTION}>
+	<!-- お知らせ（記事の frontmatter の notice。期限が過ぎたら出さない） -->
+	<NoticeList notices={activeNotices(allPosts)} />
+
 	<!-- このブログについて -->
 	<div class="about-card">
 		<h2 class="about-title">このブログについて</h2>

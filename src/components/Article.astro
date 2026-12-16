@@ -30,6 +30,9 @@ const { title, date, datePrefix = '', tags = [], linkTags = true } = Astro.props
 			<TagList tags={tags} linked={linkTags} />
 		</div>
 	)}
+
+	<!-- 記事の最後に足すもの（記事ページではシェアボタン） -->
+	<slot name="footer" />
 </article>
 
 <style>
