@@ -41,8 +41,11 @@ import { SITE_TITLE } from '../consts';
 		max-width: 1280px;
 		margin: 0 auto;
 		display: flex;
+		/* 1 行に入りきらない狭い画面では、右側のリンクを 2 段目に回す（文字を単語の途中で折り返さない） */
+		flex-wrap: wrap;
 		justify-content: space-between;
 		align-items: center;
+		gap: 0.5rem 0.75rem;
 		padding: 0 1.5rem;
 		box-sizing: border-box;
 	}
@@ -84,6 +87,7 @@ import { SITE_TITLE } from '../consts';
 		text-decoration: none;
 		transition: opacity 0.2s ease;
 		line-height: 1.2;
+		white-space: nowrap;
 	}
 
 	.brand-title:hover {
@@ -92,6 +96,7 @@ import { SITE_TITLE } from '../consts';
 
 	.header-nav {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: 0.5rem;
 	}
@@ -100,6 +105,7 @@ import { SITE_TITLE } from '../consts';
 		color: #e2e8f0;
 		text-decoration: none;
 		font-weight: 500;
+		white-space: nowrap;
 		transition: color 0.2s ease, background-color 0.2s ease;
 		padding: 0.4rem 0.75rem;
 		border-radius: 6px;

@@ -76,6 +76,10 @@ const hasAside = asideHtml.trim() !== '';
 				max-width: 780px;
 				flex-shrink: 0;
 				box-sizing: border-box;
+				/* global.css の main { margin: auto } のままだと、サイドバーより短いページ
+				   （404 や記事の少ないタグ）で本文が上下の中央に寄るので、上下だけ 0 にする */
+				margin-top: 0;
+				margin-bottom: 0;
 			}
 
 			/* メインコンテンツを画面中央に保つためのバランサー */
