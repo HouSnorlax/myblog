@@ -3,9 +3,31 @@
 	"compatibility_date": "2026-04-01",
 	// Cloudflare の管理画面の設定に関係なく、デプロイ前に必ずビルドする
 	"build": { "command": "npm run build" },
-	// 全ページがビルド時に完成するので、dist を配るだけにする。
-	// この設定がないと、デプロイ時にサーバー機能（@astrojs/cloudflare）が自動で追加される
-	"assets": { "directory": "./dist" },
+	// コメント欄の API（/api/ で始まる URL）だけを処理する、自前の小さなプログラム。
+	// Astro のサーバー機能（@astrojs/cloudflare）は使わない
+	"main": "worker/index.js",
+	"assets": {
+		// 全ページがビルド時に完成するので、dist を配るだけにする。
+		// この設定がないと、デプロイ時にサーバー機能（@astrojs/cloudflare）が自動で追加される
+		"directory": "./dist",
+		"binding": "ASSETS",
+		// /api/ で始まる URL だけプログラムに回す。ほかはファイルをそのまま返す
+		"run_worker_first": ["/api/*"]
+	},
+	// コメントを保存するデータベース。表は migrations/ の SQL で作る
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "muho-comments",
+			"database_id": "1d835883-625c-4fe1-9314-d2f839d6b3d4",
+			"migrations_dir": "migrations"
+		}
+	],
+	// 公開してよい設定。秘密の値（TURNSTILE_SECRET_KEY と SENDER_SECRET）は wrangler secret put で登録する
+	"vars": {
+		"SITE_ORIGIN": "https://muho.muho.workers.dev",
+		"TURNSTILE_SITE_KEY": "0x4AAAAAAGxMqbozrBJUSFIH"
+	},
 	// 過去の版に付く専用URLを公開しない
 	"preview_urls": false
 }

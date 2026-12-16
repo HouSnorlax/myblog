@@ -4,6 +4,7 @@ import { render } from 'astro:content';
 import Layout from '../../layouts/Layout.astro';
 import Article from '../../components/Article.astro';
 import BackLink from '../../components/BackLink.astro';
+import Comments from '../../components/Comments.astro';
 import TableOfContents from '../../components/TableOfContents.astro';
 import { SITE_TITLE_EN } from '../../consts';
 import { getSortedPosts, type BlogEntry } from '../../utils/posts';
@@ -71,6 +72,8 @@ const tocHeadings = headings.filter((h) => h.depth <= 3);
 			</div>
 		</nav>
 	)}
+
+	<Comments post={post.id} />
 </Layout>
 
 <style>

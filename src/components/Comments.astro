@@ -1,0 +1,542 @@
+---
+// 記事の下のコメント欄。表示と投稿は、ブラウザーから /api/comments（worker/index.js）を呼んで行う。
+// 投稿されたコメントは textContent で文字として入れるだけで、HTML としては扱わない。
+// サーバーは、ページにこの data-post があるかでコメントを受け付ける記事かどうかを見分ける
+import { BODY_MAX, DEFAULT_NAME, NAME_MAX } from '../../worker/rules.js';
+
+interface Props {
+	/** 記事の URL 名（post.id） */
+	post: string;
+}
+
+const { post } = Astro.props;
+---
+
+<section class="comments" id="post-comments" data-post={post} aria-labelledby="post-comments-title">
+	<h2 class="comments-title" id="post-comments-title">コメント</h2>
+
+	<p class="comments-status" data-role="status"></p>
+	<noscript><p class="comments-status">コメントの表示と投稿には JavaScript が必要です。</p></noscript>
+	<ol class="comment-list" data-role="list" hidden></ol>
+	<p class="comments-status" data-role="closed" hidden>現在、コメントの受付を停止しています。</p>
+
+	<form class="comment-form" data-role="form" hidden novalidate>
+		<div class="form-field">
+			<label class="form-label" for="post-comment-name">
+				名前<span class="form-hint">（空欄なら「{DEFAULT_NAME}」・{NAME_MAX}文字まで）</span>
+			</label>
+			<input
+				class="form-input"
+				id="post-comment-name"
+				name="name"
+				type="text"
+				maxlength={NAME_MAX * 2}
+				autocomplete="nickname"
+			/>
+		</div>
+		<div class="form-field">
+			<label class="form-label" for="post-comment-body">コメント</label>
+			<textarea
+				class="form-input form-textarea"
+				id="post-comment-body"
+				name="body"
+				rows="5"
+				maxlength={BODY_MAX * 2}
+				aria-describedby="post-comment-rules"></textarea>
+			<div class="form-meta">
+				<p class="form-rules" id="post-comment-rules">{BODY_MAX}文字まで。URL やリンクは書き込めません。</p>
+				<span class="char-count" data-role="count" aria-hidden="true">0 / {BODY_MAX}</span>
+			</div>
+		</div>
+		<div class="turnstile-box" data-role="turnstile"></div>
+		<div class="form-actions">
+			<button class="submit-button" type="submit" data-role="submit">送信する</button>
+			<p class="form-message" data-role="message" role="status"></p>
+		</div>
+	</form>
+</section>
+
+<script>
+	import { BODY_MAX, TURNSTILE_ACTION, cleanBody, cleanName, countChars } from '../../worker/rules.js';
+
+	type CommentData = { id: number; name: string; body: string; createdAt: number; owner?: boolean };
+	type TurnstileApi = {
+		render(container: HTMLElement, options: Record<string, unknown>): string | undefined;
+		getResponse(widgetId: string): string | undefined;
+		reset(widgetId: string): void;
+	};
+
+	const API = '/api/comments';
+	const TURNSTILE_SRC = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+	const NAME_STORAGE_KEY = 'comment-name';
+
+	const dateFormat = new Intl.DateTimeFormat('ja-JP', {
+		timeZone: 'Asia/Tokyo',
+		year: 'numeric',
+		month: '2-digit',
+		day: '2-digit',
+		hour: '2-digit',
+		minute: '2-digit',
+	});
+
+	const section = document.getElementById('post-comments');
+	if (section) setUp(section);
+
+	function setUp(section: HTMLElement) {
+		const post = section.dataset.post ?? '';
+		const find = <T extends HTMLElement>(role: string) => section.querySelector(`[data-role="${role}"]`) as T;
+		const status = find<HTMLParagraphElement>('status');
+		const list = find<HTMLOListElement>('list');
+		const closed = find<HTMLParagraphElement>('closed');
+		const form = find<HTMLFormElement>('form');
+		const count = find<HTMLSpanElement>('count');
+		const turnstileBox = find<HTMLDivElement>('turnstile');
+		const submit = find<HTMLButtonElement>('submit');
+		const message = find<HTMLParagraphElement>('message');
+		const nameInput = form.querySelector('input[name="name"]') as HTMLInputElement;
+		const bodyInput = form.querySelector('textarea[name="body"]') as HTMLTextAreaElement;
+
+		let siteKey = '';
+		let widgetId: string | undefined;
+		let turnstileReady: Promise<void> | null = null;
+		let sending = false;
+
+		status.textContent = 'コメントを読み込んでいます…';
+		try {
+			nameInput.value = localStorage.getItem(NAME_STORAGE_KEY) ?? '';
+		} catch {
+			// 保存を許可していないブラウザーでは使わない
+		}
+
+		// コメント欄が画面に近づいてから読み込む（読まれないページでサーバーを使わないため）
+		if ('IntersectionObserver' in window) {
+			const observer = new IntersectionObserver(
+				(entries) => {
+					if (entries.some((entry) => entry.isIntersecting)) {
+						observer.disconnect();
+						void load();
+					}
+				},
+				{ rootMargin: '600px 0px' },
+			);
+			observer.observe(section);
+		} else {
+			void load();
+		}
+
+		// ロボット対策（Turnstile）は、フォームを使い始めたときに読み込む
+		form.addEventListener('focusin', () => void startTurnstile());
+		bodyInput.addEventListener('input', updateCount);
+		form.addEventListener('submit', (event) => {
+			event.preventDefault();
+			void send();
+		});
+
+		async function load() {
+			let data: { open?: unknown; siteKey?: unknown; comments?: unknown };
+			try {
+				const res = await fetch(`${API}?post=${encodeURIComponent(post)}`, {
+					headers: { Accept: 'application/json' },
+				});
+				if (!res.ok) throw new Error(`HTTP ${res.status}`);
+				data = await res.json();
+			} catch {
+				status.textContent = 'コメントを読み込めませんでした。時間をおいて再読み込みしてください。';
+				return;
+			}
+			const comments = Array.isArray(data.comments) ? data.comments.filter(isComment) : [];
+			list.replaceChildren(...comments.map(renderComment));
+			list.hidden = comments.length === 0;
+			status.textContent = 'まだコメントはありません。';
+			status.hidden = comments.length > 0;
+			if (data.open === true && typeof data.siteKey === 'string' && data.siteKey !== '') {
+				siteKey = data.siteKey;
+				form.hidden = false;
+			} else {
+				closed.hidden = false;
+			}
+		}
+
+		function updateCount() {
+			const length = countChars(bodyInput.value.trim());
+			count.textContent = `${length} / ${BODY_MAX}`;
+			count.classList.toggle('is-over', length > BODY_MAX);
+		}
+
+		async function send() {
+			if (sending) return;
+			// 送る前に同じルールで確かめる（最終的な判定はサーバーが行う）
+			const name = cleanName(nameInput.value);
+			if (name.error !== undefined) return showMessage(name.error, true);
+			const body = cleanBody(bodyInput.value);
+			if (body.error !== undefined) return showMessage(body.error, true);
+			const turnstile = getTurnstile();
+			const token = turnstile && widgetId !== undefined ? turnstile.getResponse(widgetId) : undefined;
+			if (!token) {
+				void startTurnstile();
+				return showMessage('ロボットでないことの確認が終わるまでお待ちください。', true);
+			}
+
+			sending = true;
+			submit.disabled = true;
+			showMessage('送信しています…', false);
+			try {
+				const res = await fetch(API, {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({ post, name: nameInput.value, body: bodyInput.value, token }),
+				});
+				const data = (await res.json().catch(() => null)) as { comment?: unknown; error?: unknown } | null;
+				if (res.ok && data && isComment(data.comment)) {
+					list.append(renderComment(data.comment));
+					list.hidden = false;
+					status.hidden = true;
+					bodyInput.value = '';
+					updateCount();
+					try {
+						localStorage.setItem(NAME_STORAGE_KEY, nameInput.value.trim());
+					} catch {
+						// 保存できなくても投稿には関係ない
+					}
+					showMessage('コメントを投稿しました。', false);
+				} else {
+					const error = data && typeof data.error === 'string' ? data.error : '';
+					showMessage(error || '送信できませんでした。時間をおいてもう一度お試しください。', true);
+				}
+			} catch {
+				showMessage('送信できませんでした。通信状況を確かめてください。', true);
+			} finally {
+				sending = false;
+				submit.disabled = false;
+				// 確認の結果は 1 回しか使えないので、次の送信に備えてやり直す
+				if (widgetId !== undefined) getTurnstile()?.reset(widgetId);
+			}
+		}
+
+		function startTurnstile() {
+			if (!siteKey) return Promise.resolve();
+			if (!turnstileReady) {
+				turnstileReady = loadTurnstile()
+					.then((turnstile) => {
+						widgetId = turnstile.render(turnstileBox, {
+							sitekey: siteKey,
+							action: TURNSTILE_ACTION,
+							language: 'ja',
+							theme: 'light',
+							// 横幅 300px の標準の表示が入らない狭い画面では、縦長の小さい表示にする
+							// （表示する枠は空のあいだ隠れていて幅が測れないので、フォームの幅で決める）
+							size: form.clientWidth < 300 ? 'compact' : 'normal',
+							'response-field': false,
+						});
+					})
+					.catch(() => {
+						turnstileReady = null;
+						showMessage('ロボットでないことの確認を読み込めませんでした。ページを再読み込みしてください。', true);
+					});
+			}
+			return turnstileReady;
+		}
+
+		function showMessage(text: string, isError: boolean) {
+			message.textContent = text;
+			message.classList.toggle('is-error', isError);
+		}
+	}
+
+	function getTurnstile() {
+		return (window as unknown as { turnstile?: TurnstileApi }).turnstile;
+	}
+
+	let turnstileScript: Promise<TurnstileApi> | null = null;
+
+	/** Turnstile のスクリプトを 1 回だけ読み込む */
+	function loadTurnstile() {
+		if (!turnstileScript) {
+			turnstileScript = new Promise<TurnstileApi>((resolve, reject) => {
+				const script = document.createElement('script');
+				script.src = TURNSTILE_SRC;
+				script.async = true;
+				script.addEventListener('load', () => {
+					const turnstile = getTurnstile();
+					if (turnstile) resolve(turnstile);
+					else reject(new Error('Turnstile is not available'));
+				});
+				script.addEventListener('error', () => {
+					script.remove();
+					reject(new Error('Turnstile could not be loaded'));
+				});
+				document.head.append(script);
+			});
+			turnstileScript.catch(() => {
+				turnstileScript = null;
+			});
+		}
+		return turnstileScript;
+	}
+
+	function isComment(value: unknown): value is CommentData {
+		if (typeof value !== 'object' || value === null) return false;
+		const c = value as Record<string, unknown>;
+		return (
+			Number.isSafeInteger(c.id) &&
+			typeof c.name === 'string' &&
+			typeof c.body === 'string' &&
+			typeof c.createdAt === 'number' &&
+			Number.isFinite(c.createdAt) &&
+			(c.owner === undefined || typeof c.owner === 'boolean')
+		);
+	}
+
+	/** コメント 1 件の要素を作る。名前と本文は textContent で入れるので、HTML のタグも文字のまま表示される */
+	function renderComment(comment: CommentData) {
+		const item = document.createElement('li');
+		item.className = 'comment';
+		const header = document.createElement('div');
+		header.className = 'comment-header';
+		const name = document.createElement('span');
+		name.className = 'comment-name';
+		name.textContent = comment.name;
+		// 管理人のコメントの印。サーバーが管理人のコメントにだけ付ける owner で決める（名前では決めない）
+		if (comment.owner === true) {
+			item.classList.add('is-owner');
+			const badge = document.createElement('span');
+			badge.className = 'comment-badge';
+			badge.textContent = '管理人';
+			name.append(badge);
+		}
+		const date = new Date(comment.createdAt);
+		const time = document.createElement('time');
+		time.className = 'comment-date';
+		time.dateTime = date.toISOString();
+		time.textContent = dateFormat.format(date);
+		header.append(name, time);
+		const body = document.createElement('p');
+		body.className = 'comment-body';
+		body.textContent = comment.body;
+		item.append(header, body);
+		return item;
+	}
+</script>
+
+<style>
+	.comments {
+		margin-top: 2rem;
+		width: 100%;
+		box-sizing: border-box;
+		background: #ffffff;
+		border: 1px solid #e2e8f0;
+		border-radius: 12px;
+		padding: 1.5rem 2rem 2rem;
+		box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -1px rgba(0, 0, 0, 0.03);
+	}
+
+	.comments-title {
+		font-size: 1.25rem;
+		font-weight: 700;
+		color: #1e293b;
+		margin: 0 0 1rem;
+		padding-bottom: 0.5rem;
+		border-bottom: 1px solid #e2e8f0;
+	}
+
+	.comments-status {
+		margin: 0 0 1.25rem;
+		font-size: 0.95rem;
+		color: #64748b;
+	}
+
+	.comment-list {
+		list-style: none;
+		margin: 0 0 1.5rem;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 0.75rem;
+	}
+
+	/* 一覧の中身はスクリプトで作るので :global で指定する */
+	.comment-list :global(.comment) {
+		margin: 0;
+		padding: 0.75rem 1rem;
+		background: #f8fafc;
+		border: 1px solid #e2e8f0;
+		border-radius: 10px;
+	}
+
+	.comment-list :global(.comment-header) {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 0.15rem 0.75rem;
+		margin-bottom: 0.3rem;
+	}
+
+	.comment-list :global(.comment-name) {
+		font-size: 0.95rem;
+		font-weight: 600;
+		color: #1e293b;
+		overflow-wrap: anywhere;
+	}
+
+	/* 管理人のコメント */
+	.comment-list :global(.comment.is-owner) {
+		background: #eff6ff;
+		border-color: #bfdbfe;
+	}
+
+	.comment-list :global(.comment-badge) {
+		display: inline-block;
+		margin-left: 0.45rem;
+		padding: 0.1rem 0.5rem;
+		font-size: 0.72rem;
+		font-weight: 700;
+		line-height: 1.4;
+		color: #ffffff;
+		background: #2563eb;
+		border-radius: 999px;
+		vertical-align: 0.1em;
+		white-space: nowrap;
+	}
+
+	.comment-list :global(.comment-date) {
+		font-size: 0.8rem;
+		color: #64748b;
+	}
+
+	.comment-list :global(.comment-body) {
+		margin: 0;
+		font-size: 0.98rem;
+		line-height: 1.7;
+		color: #334155;
+		/* 改行はそのまま、長い英数字は枠の中で折り返す。はみ出す飾り文字は枠で切る */
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		word-break: normal;
+		overflow: hidden;
+	}
+
+	.comment-form {
+		display: flex;
+		flex-direction: column;
+		gap: 1rem;
+	}
+
+	.comment-list[hidden],
+	.comment-form[hidden],
+	.comments-status[hidden] {
+		display: none;
+	}
+
+	.form-label {
+		display: block;
+		margin-bottom: 0.35rem;
+		font-size: 0.9rem;
+		font-weight: 600;
+		color: #1e293b;
+	}
+
+	.form-hint {
+		font-size: 0.8rem;
+		font-weight: 400;
+		color: #64748b;
+	}
+
+	.form-input {
+		display: block;
+		width: 100%;
+		box-sizing: border-box;
+		padding: 0.55rem 0.75rem;
+		font: inherit;
+		/* 16px 未満だと iPhone で入力時に画面が拡大される */
+		font-size: 16px;
+		line-height: 1.5;
+		color: #1e293b;
+		background: #ffffff;
+		border: 1px solid #cbd5e1;
+		border-radius: 8px;
+	}
+
+	.form-input:focus {
+		border-color: #2563eb;
+		outline: 2px solid #bfdbfe;
+		outline-offset: 0;
+	}
+
+	.form-textarea {
+		min-height: 8rem;
+		resize: vertical;
+	}
+
+	.form-meta {
+		display: flex;
+		justify-content: space-between;
+		align-items: flex-start;
+		gap: 1rem;
+		margin-top: 0.35rem;
+		font-size: 0.8rem;
+		color: #64748b;
+	}
+
+	.form-rules {
+		margin: 0;
+	}
+
+	.char-count {
+		flex-shrink: 0;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.char-count.is-over {
+		color: #dc2626;
+		font-weight: 700;
+	}
+
+	.turnstile-box:empty {
+		display: none;
+	}
+
+	.form-actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.75rem 1rem;
+	}
+
+	.submit-button {
+		padding: 0.6rem 1.75rem;
+		font: inherit;
+		font-size: 0.95rem;
+		font-weight: 600;
+		color: #ffffff;
+		background: #2563eb;
+		border: none;
+		border-radius: 8px;
+		cursor: pointer;
+	}
+
+	.submit-button:hover {
+		background: #1d4ed8;
+	}
+
+	.submit-button:disabled {
+		background: #94a3b8;
+		cursor: progress;
+	}
+
+	.form-message {
+		margin: 0;
+		font-size: 0.9rem;
+		color: #2563eb;
+	}
+
+	.form-message.is-error {
+		color: #dc2626;
+	}
+
+	@media (max-width: 640px) {
+		.comments {
+			margin-top: 1.5rem;
+			padding: 1.25rem 1rem 1.5rem;
+		}
+	}
+</style>

@@ -13,6 +13,27 @@ export default defineConfig({
 	},
 	// 要素の間の改行を、これまでどおり空白として残す（Astro 7 の標準では消える）
 	compressHTML: true,
+	security: {
+		// 各ページに Content-Security-Policy を入れ、読み込めるスクリプトを
+		// このサイトのものと Turnstile（コメント欄のロボット対策）に限る。ページ内のスクリプトとスタイルは
+		// Astro が自動で許可する。外部のスクリプト（埋め込みの投稿など）を使うときは scriptDirective に足す
+		csp: {
+			directives: [
+				"default-src 'self'",
+				"img-src 'self' data: https:",
+				"font-src 'self' https://fonts.gstatic.com",
+				"connect-src 'self'",
+				"frame-src https:",
+				"object-src 'none'",
+				"base-uri 'self'",
+				"form-action 'self'",
+			],
+			scriptDirective: { resources: ["'self'", 'https://challenges.cloudflare.com'] },
+			styleDirective: {
+				resources: ["'self'", 'https://fonts.googleapis.com', { resource: "'unsafe-inline'", kind: 'attribute' }],
+			},
+		},
+	},
 	integrations: [mdx(), sitemap()],
 	vite: {
 		build: {
