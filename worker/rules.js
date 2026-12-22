@@ -112,20 +112,33 @@ export function isReservedName(name) {
 }
 
 /**
- * 名前を整えて確かめる。空欄なら「名無しさん」にする
+ * 名前に共通の整え方。見えない文字を除いて 1 行にし、長さと文字の重なりを確かめる。見える文字がなければ空にする
+ * @param {string} raw
+ * @param {number} max 文字数の上限
+ * @returns {{ value: string, error?: undefined } | { error: string, value?: undefined }}
+ */
+export function cleanLabel(raw, max) {
+	const name = basicClean(raw).replace(/\s+/g, ' ').trim();
+	if (!hasVisible(name)) return { value: '' };
+	if (countChars(name) > max) return { error: `名前は${max}文字までです` };
+	if (hasStackedMarks(name)) return { error: '名前に使えない文字の組み合わせが含まれています' };
+	return { value: name };
+}
+
+/**
+ * コメントの名前を整えて確かめる。空欄なら「名無しさん」にする
  * @param {unknown} raw
  * @returns {{ value: string, error?: undefined } | { error: string, value?: undefined }}
  */
 export function cleanName(raw) {
 	if (raw === undefined || raw === null) raw = '';
 	if (typeof raw !== 'string') return { error: INVALID };
-	const name = basicClean(raw).replace(/\s+/g, ' ').trim();
-	if (!hasVisible(name)) return { value: DEFAULT_NAME };
-	if (countChars(name) > NAME_MAX) return { error: `名前は${NAME_MAX}文字までです` };
-	if (hasStackedMarks(name)) return { error: '名前に使えない文字の組み合わせが含まれています' };
-	if (containsLink(name)) return { error: '名前に URL やリンクは使えません' };
-	if (isReservedName(name)) return { error: 'その名前は使えません（ブログ主と紛らわしい名前など）' };
-	return { value: name };
+	const name = cleanLabel(raw, NAME_MAX);
+	if (name.error !== undefined) return name;
+	if (name.value === '') return { value: DEFAULT_NAME };
+	if (containsLink(name.value)) return { error: '名前に URL やリンクは使えません' };
+	if (isReservedName(name.value)) return { error: 'その名前は使えません（ブログ主と紛らわしい名前など）' };
+	return name;
 }
 
 /**

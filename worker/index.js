@@ -1,5 +1,6 @@
 // コメント欄の API。/api/ で始まる URL だけがここに来る（wrangler.jsonc の assets.run_worker_first）。
 // 記事などのページは今までどおりファイルを配るだけで、このプログラムは通らない。
+// /api/mahjong/ で始まる URL は麻雀の部屋のもので、worker/mahjong/ に渡す。
 //
 //   GET  /api/comments?post=<記事名>  コメント一覧と、投稿を受け付けているか
 //   POST /api/comments                 コメントを投稿する（JSON: post, name, body, token）
@@ -12,7 +13,11 @@
 // - 新着コメントは、秘密の値 DISCORD_WEBHOOK_URL があれば Discord に知らせる（メンションはしない）。
 //   知らせるだけで、削除などの操作は Discord からはできない
 
+import { INVALID, hmac, isFromThisSite, json, networkOf, readJson, toHex } from './http.js';
+import { handleMahjong } from './mahjong/api.js';
 import { POST_ID_PATTERN, TURNSTILE_ACTION, cleanBody, cleanName, duplicateKey } from './rules.js';
+
+export { MahjongRoom } from './mahjong/room.js';
 
 /** 受け付ける送信内容の大きさの上限（バイト） */
 const MAX_REQUEST_BYTES = 8 * 1024;
@@ -34,17 +39,6 @@ const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
 const SITEVERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 /** 新着コメントの通知先として認める Discord の Webhook のホスト */
 const DISCORD_HOSTS = new Set(['discord.com', 'discordapp.com', 'ptb.discord.com', 'canary.discord.com']);
-
-const INVALID = '送信内容が正しくありません';
-
-const API_HEADERS = {
-	'Content-Type': 'application/json; charset=utf-8',
-	'Cache-Control': 'no-store',
-	'X-Content-Type-Options': 'nosniff',
-	'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
-	'Cross-Origin-Resource-Policy': 'same-origin',
-	'Referrer-Policy': 'no-referrer',
-};
 
 // 連投の条件。?1 送信元の目印、?2 間隔の起点、?3 今日の 0 時、?4 内容の目印、?5 重複を見る期間の起点。
 // サイト全体の上限は訪問者のコメントだけで数える（管理人のコメントの送信元と内容の目印は空なので、ほかの条件にも当たらない）
@@ -85,6 +79,7 @@ export default {
 				return json({ error: 'エラーが発生しました。時間をおいてもう一度お試しください' }, 500);
 			}
 		}
+		if (url.pathname.startsWith('/api/mahjong/')) return handleMahjong(request, env, url);
 		if (url.pathname.startsWith('/api/')) return json({ error: '見つかりません' }, 404);
 		// それ以外はファイルの配信に任せる（当てはまるファイルがなければ、404.html を状態 404 で返す）
 		return env.ASSETS.fetch(request);
@@ -112,25 +107,9 @@ async function listComments(url, env) {
 async function postComment(request, env, ctx) {
 	if (!isConfigured(env)) return json({ error: '現在コメントを送信できません' }, 503);
 
-	// 他のサイトのページからの送信を断る
-	if (request.headers.get('Origin') !== new URL(env.SITE_ORIGIN).origin) {
-		return json({ error: '送信元が正しくありません' }, 403);
-	}
-	const fetchSite = request.headers.get('Sec-Fetch-Site');
-	if (fetchSite !== null && fetchSite !== 'same-origin') return json({ error: '送信元が正しくありません' }, 403);
-
-	const contentType = (request.headers.get('Content-Type') ?? '').trim();
-	if (!/^application\/json(?:;\s*charset=utf-8)?$/i.test(contentType)) return json({ error: INVALID }, 415);
-
-	const text = await readBody(request, MAX_REQUEST_BYTES);
-	if (text === null) return json({ error: '送信内容が大きすぎます' }, 413);
-	let data;
-	try {
-		data = JSON.parse(text);
-	} catch {
-		return json({ error: INVALID }, 400);
-	}
-	if (data === null || typeof data !== 'object' || Array.isArray(data)) return json({ error: INVALID }, 400);
+	if (!isFromThisSite(request, env)) return json({ error: '送信元が正しくありません' }, 403);
+	const { data, refusal: unreadable } = await readJson(request, MAX_REQUEST_BYTES);
+	if (unreadable) return unreadable;
 
 	const { post, token } = data;
 	if (typeof post !== 'string' || !POST_ID_PATTERN.test(post)) return json({ error: INVALID }, 400);
@@ -202,38 +181,6 @@ function isConfigured(env) {
 
 function toPublic(row) {
 	return { id: row.id, name: row.name, body: row.body, createdAt: row.created_at, owner: row.owner === 1 };
-}
-
-/** 本文を上限まで読む。超えたら null */
-async function readBody(request, limit) {
-	const declared = Number(request.headers.get('Content-Length'));
-	if (Number.isFinite(declared) && declared > limit) return null;
-	if (!request.body) return '';
-	const reader = request.body.getReader();
-	const chunks = [];
-	let size = 0;
-	for (;;) {
-		const { done, value } = await reader.read();
-		if (done) break;
-		size += value.byteLength;
-		if (size > limit) {
-			await reader.cancel();
-			return null;
-		}
-		chunks.push(value);
-	}
-	const bytes = new Uint8Array(size);
-	let offset = 0;
-	for (const chunk of chunks) {
-		bytes.set(chunk, offset);
-		offset += chunk.byteLength;
-	}
-	try {
-		return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-	} catch {
-		// UTF-8 として壊れている。空文字を返して JSON の読み取りで断る
-		return '';
-	}
 }
 
 /**
@@ -359,42 +306,17 @@ async function verifyTurnstile(env, token, ip) {
 	return result.hostname === new URL(env.SITE_ORIGIN).hostname && result.action === TURNSTILE_ACTION;
 }
 
-const encoder = new TextEncoder();
-
-const toHex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-
 /**
  * 送信元の目印。IP アドレスと日本時間の日付から鍵付きハッシュを作る。
  * IP アドレスそのものは保存せず、日付が変わると別の値になるので、日をまたいで同じ人を追うこともできない
  */
 async function senderKey(secret, ip, now) {
 	const day = new Date(now + JST_OFFSET_MS).toISOString().slice(0, 10);
-	const key = await crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, [
-		'sign',
-	]);
-	const mac = await crypto.subtle.sign('HMAC', key, encoder.encode(`${day}|${networkOf(ip)}`));
-	return toHex(new Uint8Array(mac, 0, 16));
-}
-
-/** IPv6 は末尾を利用者が自由に変えられるので、先頭 64 ビットごとにまとめる */
-function networkOf(ip) {
-	if (!ip.includes(':')) return ip;
-	const halves = ip.toLowerCase().split('::');
-	if (halves.length > 2) return ip;
-	const head = halves[0] ? halves[0].split(':') : [];
-	const tail = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
-	const fill = 8 - head.length - tail.length;
-	if (halves.length === 2 ? fill < 1 : fill !== 0) return ip;
-	const groups = [...head, ...Array(halves.length === 2 ? fill : 0).fill('0'), ...tail];
-	if (!groups.every((g) => /^[0-9a-f]{1,4}$/.test(g))) return ip;
-	return `${groups
-		.slice(0, 4)
-		.map((g) => g.padStart(4, '0'))
-		.join(':')}::/64`;
+	return toHex((await hmac(secret, `${day}|${networkOf(ip)}`)).subarray(0, 16));
 }
 
 async function sha256Hex(text) {
-	const digest = await crypto.subtle.digest('SHA-256', encoder.encode(text));
+	const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
 	return toHex(new Uint8Array(digest, 0, 16));
 }
 
@@ -409,8 +331,4 @@ async function cleanup(env, now) {
 	} catch (err) {
 		console.error('comments cleanup failed:', err instanceof Error ? err.message : String(err));
 	}
-}
-
-function json(data, status = 200, extraHeaders = {}) {
-	return new Response(JSON.stringify(data), { status, headers: { ...API_HEADERS, ...extraHeaders } });
 }

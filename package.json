@@ -11,6 +11,8 @@
     "build": "astro build",
     "build:ogp": "node scripts/generate_ogp.mjs",
     "comments": "node scripts/comments.mjs",
+    "mahjong": "node scripts/mahjong.mjs",
+    "test": "node --test \"worker/mahjong/test/*.test.js\"",
     "preview": "astro preview",
     "astro": "astro"
   },

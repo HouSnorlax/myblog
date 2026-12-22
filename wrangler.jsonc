@@ -3,7 +3,7 @@
 	"compatibility_date": "2026-04-01",
 	// Cloudflare の管理画面の設定に関係なく、デプロイ前に必ずビルドする
 	"build": { "command": "npm run build" },
-	// コメント欄の API（/api/ で始まる URL）だけを処理する、自前の小さなプログラム。
+	// コメント欄と麻雀の部屋の API（/api/ で始まる URL）だけを処理する、自前の小さなプログラム。
 	// Astro のサーバー機能（@astrojs/cloudflare）は使わない
 	"main": "worker/index.js",
 	"assets": {
@@ -25,8 +25,16 @@
 			"migrations_dir": "migrations"
 		}
 	],
-	// 公開してよい設定。秘密の値（TURNSTILE_SECRET_KEY と SENDER_SECRET、
-	// 新着コメントを Discord に知らせるときは DISCORD_WEBHOOK_URL も）は wrangler secret put で登録する
+	// 麻雀の部屋（worker/mahjong/room.js）。対局の状態を 1 か所に保ち、参加者と通信する
+	"durable_objects": {
+		"bindings": [{ "name": "MAHJONG", "class_name": "MahjongRoom" }]
+	},
+	"exports": {
+		"MahjongRoom": { "type": "durable-object", "storage": "sqlite" }
+	},
+	// 公開してよい設定。秘密の値（コメント欄の TURNSTILE_SECRET_KEY と SENDER_SECRET、
+	// 新着コメントを Discord に知らせるときの DISCORD_WEBHOOK_URL、麻雀の部屋の MAHJONG_PASSWORD）は
+	// wrangler secret put で登録する
 	"vars": {
 		"SITE_ORIGIN": "https://muho.muho.workers.dev",
 		"TURNSTILE_SITE_KEY": "0x4AAAAAAGxMqbozrBJUSFIH"

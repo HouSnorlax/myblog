@@ -34,7 +34,11 @@ export default defineConfig({
 			},
 		},
 	},
-	integrations: [mdx(), sitemap()],
+	integrations: [
+		mdx(),
+		// 麻雀の部屋は、知っている人だけが開くページなので載せない
+		sitemap({ filter: (page) => !page.endsWith('/mahjong/') }),
+	],
 	vite: {
 		build: {
 			// 指定しないと @media (max-width: 640px) が新しい書き方に変換され、
