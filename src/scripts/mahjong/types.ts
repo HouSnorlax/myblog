@@ -140,6 +140,8 @@ export interface HistoryEntry extends Omit<FinalView, 'parts'> {
 export interface Seat {
 	name: string;
 	online: boolean;
+	/** 接続が切れたまま、しばらく戻らないか */
+	away: boolean;
 	ready: boolean;
 }
 

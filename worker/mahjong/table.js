@@ -2,11 +2,21 @@
 // 通信と保存は worker/mahjong/room.js の仕事で、ここは状態（table）を書き換えるだけ
 
 import { SEATS, act, advance, createGame, legalActions } from './game.js';
+import { SEAT_KEEP_MINUTES } from './limits.js';
 import { viewFor } from './view.js';
 
 const HISTORY_LIMIT = 50;
+/** 対局中に接続が切れてからこの時間がたったら、戻らない人とみなして、中止できることを画面で知らせる */
+const AWAY_MS = 60 * 1000;
+const SEAT_KEEP_MS = SEAT_KEEP_MINUTES * 60 * 1000;
 
-/** @typedef {{ id: string, name: string }} Member */
+/**
+ * @typedef {object} Member
+ * @property {string} id
+ * @property {string} name
+ * @property {number} [leftAt] 接続が切れた時刻。つながっている間はない
+ * @property {boolean} [away] 対局中に切れたまま、しばらく戻らないか
+ */
 
 export function createTable() {
 	return {
@@ -34,16 +44,36 @@ export const seatOf = (table, memberId) => {
 };
 
 /**
- * 対局前に接続が切れた人の「準備」を取り消す。変わったら true
+ * 席に着いている人の接続の状態を、卓に反映する。誰かの接続が変わったときと、定期的な確認のときに呼ぶ。
+ * 対局前に切れた人は「準備」を取り消し、しばらく戻らなければ席を空ける。対局中は、続きを打てるように席を残す
  * @param {object} table
- * @param {string} memberId
+ * @param {number} now
+ * @param {(id: string) => boolean} isOnline
+ * @returns {boolean} 卓が変わったか
  */
-export function dropReady(table, memberId) {
-	const seat = seatOf(table, memberId);
-	if (table.game || seat === null || !table.ready[seat]) return false;
-	table.ready[seat] = false;
+export function tidySeats(table, now, isOnline) {
+	const before = JSON.stringify([table.seats, table.ready]);
+	for (const seat of SEATS) {
+		const member = table.seats[seat];
+		if (!member) continue;
+		if (isOnline(member.id)) {
+			table.seats[seat] = { id: member.id, name: member.name };
+			continue;
+		}
+		member.leftAt ??= now;
+		const gone = now - member.leftAt;
+		if (table.game) member.away = gone >= AWAY_MS;
+		else if (gone >= SEAT_KEEP_MS) vacate(table, seat);
+		else table.ready[seat] = false;
+	}
+	if (JSON.stringify([table.seats, table.ready]) === before) return false;
 	table.version++;
 	return true;
+}
+
+function vacate(table, seat) {
+	table.seats[seat] = null;
+	table.ready[seat] = false;
 }
 
 /**
@@ -57,7 +87,7 @@ export function dropReady(table, memberId) {
  */
 export function handle(table, member, message, context) {
 	const seat = seatOf(table, member.id);
-	const { emit, isOnline, random, now } = context;
+	const { emit, isOnline, random } = context;
 	const changed = () => {
 		table.version++;
 		noteOffers(table);
@@ -81,8 +111,17 @@ export function handle(table, member, message, context) {
 		case 'leave': {
 			if (table.game) return '対局中です';
 			if (seat === null) return null;
-			table.seats[seat] = null;
-			table.ready[seat] = false;
+			vacate(table, seat);
+			return changed();
+		}
+		// 接続が切れている人を席から外す。戻ってくれば、また空いている席に座れる
+		case 'remove': {
+			if (table.game) return '対局中です';
+			const target = message.seat;
+			if (!SEATS.includes(target)) return 'その席はありません';
+			if (!table.seats[target]) return null;
+			if (isOnline(table.seats[target].id)) return 'その席の人は接続中です';
+			vacate(table, target);
 			return changed();
 		}
 		case 'ready': {
@@ -91,7 +130,7 @@ export function handle(table, member, message, context) {
 			table.ready[seat] = message.value === true;
 			if (table.ready.every(Boolean) && table.seats.every((m) => m && isOnline(m.id))) start(table, random);
 			changed();
-			if (table.game) runAhead(table, now, changed);
+			if (table.game) runAhead(table, context, changed);
 			return null;
 		}
 		case 'act': {
@@ -101,7 +140,7 @@ export function handle(table, member, message, context) {
 			if (!(message.version >= table.offers[seat].since)) return '状況が変わりました';
 			if (typeof message.action !== 'string' || !act(table.game, seat, message.action, random)) return 'その操作はできません';
 			changed();
-			runAhead(table, now, changed);
+			runAhead(table, context, changed);
 			return null;
 		}
 		case 'takeover': {
@@ -116,17 +155,20 @@ export function handle(table, member, message, context) {
 		}
 		case 'abort': {
 			if (!table.game) return '対局は始まっていません';
-			if (seat === null) return '席に着いていません';
+			const playing = SEATS.filter((s) => isOnline(table.seats[s].id));
+			// 席の人が誰もつながっていなければ、見ている人が終わらせてよい
+			if (seat === null && playing.length > 0) return '席に着いていません';
 			if (message.value !== true) {
 				if (!table.aborting) return null;
 				table.aborting = null;
 				return changed();
 			}
-			table.aborting ??= { by: seat, agreed: [] };
-			if (!table.aborting.agreed.includes(seat)) table.aborting.agreed.push(seat);
+			if (seat !== null) {
+				table.aborting ??= { by: seat, agreed: [] };
+				if (!table.aborting.agreed.includes(seat)) table.aborting.agreed.push(seat);
+			}
 			// 接続している参加者が全員賛成したら、成績を残さずに終える
-			const waiting = SEATS.filter((s) => isOnline(table.seats[s].id) && !table.aborting.agreed.includes(s));
-			if (waiting.length === 0) finish(table);
+			if (playing.every((s) => table.aborting.agreed.includes(s))) finish(table, isOnline);
 			return changed();
 		}
 		case 'clear': {
@@ -167,7 +209,7 @@ function start(table, random) {
 }
 
 /** 人の操作を待つところまで進める。対局が終わったら成績を残して部屋に戻る */
-function runAhead(table, now, changed) {
+function runAhead(table, { now, isOnline }, changed) {
 	while (advance(table.game)) changed();
 	const { final } = table.game;
 	if (!final) return;
@@ -180,14 +222,16 @@ function runAhead(table, now, changed) {
 		chips: final.chips,
 	});
 	table.history = table.history.slice(-HISTORY_LIMIT);
-	finish(table);
+	finish(table, isOnline);
 	changed();
 }
 
-function finish(table) {
+/** 対局を終えて部屋に戻る。接続が切れている人の席は空ける */
+function finish(table, isOnline) {
 	table.game = null;
 	table.aborting = null;
 	table.ready = [false, false, false];
+	for (const seat of SEATS) if (!isOnline(table.seats[seat].id)) vacate(table, seat);
 }
 
 /**
@@ -203,7 +247,9 @@ export function tableView(table, member, isOnline) {
 		version: table.version,
 		name: member.name,
 		seat,
-		seats: table.seats.map((m, i) => (m ? { name: m.name, online: isOnline(m.id), ready: table.ready[i] } : null)),
+		seats: table.seats.map((m, i) =>
+			m ? { name: m.name, online: isOnline(m.id), away: Boolean(m.away), ready: table.ready[i] } : null,
+		),
 		aborting: table.aborting,
 		game: table.game ? viewFor(table.game, seat) : null,
 		events: table.game?.events ?? [],

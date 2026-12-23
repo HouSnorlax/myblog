@@ -9,7 +9,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { hmac, json, toHex } from '../http.js';
 import { tokenOf } from './api.js';
 import { PASSWORD_MAX, PASSWORD_MIN, SESSION_SECONDS } from './limits.js';
-import { createTable, dropReady, handle, tableView } from './table.js';
+import { createTable, handle, tableView, tidySeats } from './table.js';
 
 /** 卓を保存する名前。保存する内容の形を変えたら番号を上げる（進行中の対局と成績は消える） */
 const TABLE_KEY = 'table:2';
@@ -36,6 +36,8 @@ const CHECK_INTERVAL_MS = 30 * 1000;
 export class MahjongRoom extends DurableObject {
 	/** 画面ごとの、最近の操作の数 */
 	#traffic = new WeakMap();
+	/** その人の画面が、1 つでもつながっているか */
+	#isOnline = (id) => this.#openSockets(id).length > 0;
 
 	constructor(ctx, env) {
 		super(ctx, env);
@@ -101,7 +103,7 @@ export class MahjongRoom extends DurableObject {
 		// 対局中なら席は残る（ほかの人が引き継げる）
 		this.#receive(member, { type: 'leave' });
 		for (const ws of this.ctx.getWebSockets(member.id)) ws.close(4001, 'logout');
-		this.#broadcast();
+		this.#presenceChanged();
 	}
 
 	/** 部屋のパスワード。使えないとき（登録されていない・短すぎる・長すぎる）は空 */
@@ -160,7 +162,7 @@ export class MahjongRoom extends DurableObject {
 		const { 0: client, 1: server } = new WebSocketPair();
 		this.ctx.acceptWebSocket(server, [member.id]);
 		server.serializeAttachment({ member, since: Date.now() });
-		this.#broadcast();
+		this.#presenceChanged();
 		if ((await this.ctx.storage.getAlarm()) === null) {
 			await this.ctx.storage.setAlarm(Date.now() + CHECK_INTERVAL_MS);
 		}
@@ -171,7 +173,7 @@ export class MahjongRoom extends DurableObject {
 		const { member } = ws.deserializeAttachment();
 		if (this.#isFlooding(ws)) {
 			ws.close(1008, 'too many messages');
-			this.#left(member);
+			this.#presenceChanged();
 			return;
 		}
 		const message = parseMessage(data);
@@ -183,20 +185,18 @@ export class MahjongRoom extends DurableObject {
 		// 1004〜1006 と 1015 は、こちらから送れない番号
 		if (code >= 1000 && code < 5000 && ![1004, 1005, 1006, 1015].includes(code)) ws.close(code, reason);
 		else ws.close();
-		this.#left(ws.deserializeAttachment().member);
+		this.#presenceChanged();
 	}
 
-	webSocketError(ws) {
-		this.#left(ws.deserializeAttachment().member);
+	webSocketError() {
+		this.#presenceChanged();
 	}
 
-	/** 応答のなくなった画面を片付ける（つながっている画面がある間だけ、くり返す） */
+	/** 応答のなくなった画面と、戻らない人の席を片付ける（つながっている画面がある間だけ、くり返す） */
 	async alarm() {
 		const stale = this.ctx.getWebSockets().filter((ws) => isOpen(ws) && !this.#isFresh(ws));
-		for (const ws of stale) {
-			ws.close(1001, 'no response');
-			this.#left(ws.deserializeAttachment().member);
-		}
+		for (const ws of stale) ws.close(1001, 'no response');
+		if (this.#tidy() || stale.length > 0) this.#broadcast();
 		if (this.#openSockets().length > 0) await this.ctx.storage.setAlarm(Date.now() + CHECK_INTERVAL_MS);
 	}
 
@@ -210,7 +210,7 @@ export class MahjongRoom extends DurableObject {
 			const refusal = handle(this.table, member, message, {
 				random: randomInt,
 				now: Date.now(),
-				isOnline: (id) => this.#openSockets(id).length > 0,
+				isOnline: this.#isOnline,
 				emit: () => outbox.push(...this.#compose()),
 			});
 			if (refusal) return refusal;
@@ -225,12 +225,17 @@ export class MahjongRoom extends DurableObject {
 		return null;
 	}
 
-	/** 接続が切れたことを、残っている人に知らせる */
-	#left(member) {
-		if (this.#openSockets(member.id).length === 0 && dropReady(this.table, member.id)) {
-			this.ctx.storage.kv.put(TABLE_KEY, this.table);
-		}
+	/** 誰かがつながったか、切れたとき */
+	#presenceChanged() {
+		this.#tidy();
 		this.#broadcast();
+	}
+
+	/** 席に着いている人の接続の状態を、卓に反映して保存する。卓が変わったら true */
+	#tidy() {
+		const changed = tidySeats(this.table, Date.now(), this.#isOnline);
+		if (changed) this.ctx.storage.kv.put(TABLE_KEY, this.table);
+		return changed;
 	}
 
 	#broadcast() {

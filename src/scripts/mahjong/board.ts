@@ -279,8 +279,10 @@ export class Board {
 		const watching = this.#state?.seat === null;
 		const away = watching ? seatsAway(this.#state!) : [];
 		this.#actions.classList.toggle('is-watching', watching);
-		redraw(this.#actions, [actions, this.#riichiMode, riichiTile, me?.target, away], () => {
-			if (away.length > 0) return [this.#takeOverPrompt(away)];
+		this.#actions.classList.toggle('is-many', away.length > 1);
+		const names = away.map((seat) => this.#state?.seats[seat]?.name ?? '');
+		redraw(this.#actions, [actions, this.#riichiMode, riichiTile, me?.target, away, names], () => {
+			if (away.length > 0) return [this.#takeOverPrompt(away, names)];
 			if (!me) return [];
 			if (this.#riichiMode) return [this.#riichiPrompt(me, riichiTile)];
 			return [actions.includes('pass') ? this.#callPrompt(me, actions) : this.#turnPrompt(actions)];
@@ -356,14 +358,19 @@ export class Board {
 		);
 	}
 
-	/** 観戦している人に、接続が切れた人の続きを打てることを知らせる */
-	#takeOverPrompt(away: number[]) {
+	/** 観戦している人に、接続が切れた人の続きを打てることを知らせる。何人もいるときは、ボタンを名前だけにする */
+	#takeOverPrompt(away: number[], names: string[]) {
+		const isMany = away.length > 1;
+		const heading = isMany ? '切断中の人の席を引き継ぐ' : '接続が切れている人がいます';
 		return promptBox(
 			'',
-			[el('div', 'prompt-text', el('strong', '', '接続が切れている人がいます'))],
-			away.map((seat) =>
-				button('action', () => this.#options.takeOver(seat), `${this.#state?.seats[seat]?.name ?? ''}さんの席を引き継ぐ`),
-			),
+			[el('div', 'prompt-text', el('strong', '', heading))],
+			away.map((seat, i) => {
+				const label = `${names[i]}さんの席を引き継ぐ`;
+				const node = button('action', () => this.#options.takeOver(seat), isMany ? `${names[i]}さん` : label);
+				node.setAttribute('aria-label', label);
+				return node;
+			}),
 		);
 	}
 

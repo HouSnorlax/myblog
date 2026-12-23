@@ -20,24 +20,29 @@ export class Lobby {
 		redraw(this.#seats, [seats, seat], () =>
 			seats.map((member, i) => {
 				if (!member) return el('li', 'seat is-empty', el('span', 'seat-name', '空席'));
-				const status = !member.online ? '切断中' : member.ready ? '準備完了' : '準備中';
+				const status = member.online
+					? el('span', 'seat-status', member.ready ? '準備完了' : '準備中')
+					: el('span', 'tag is-offline', '切断中');
 				return el(
 					'li',
 					`seat ${member.ready ? 'is-ready' : ''} ${i === seat ? 'is-me' : ''}`,
 					el('span', 'seat-name', member.name),
-					el('span', 'seat-status', status),
+					status,
+					el('span', 'seat-slot', !member.online && this.#removeButton(i, member.name)),
 				);
 			}),
 		);
 
-		// 空席がなくても、切断中の人の席には座れる
-		const canJoin = seat === null && seats.some((m) => !m?.online);
 		const ready = seat !== null && Boolean(seats[seat]?.ready);
-		redraw(this.#actions, [seat, canJoin, ready], () => {
+		// 席に着いていない人への案内。空席がなくても、切断中の人の席には着ける（「外す」を押さなくてもよい）
+		const canJoin = seats.some((m) => !m?.online);
+		const full = canJoin ? '切断中の人の席に着けます' : '満席です。始まると観戦できます';
+		const guide = seats.includes(null) ? '空いている席があります' : full;
+		redraw(this.#actions, seat === null ? guide : [seat, ready], () => {
 			if (seat === null) {
 				return [
 					canJoin && button('action is-main', () => this.#send({ type: 'join' }), '席に着く'),
-					el('p', 'waiting', canJoin ? '空いている席があります' : '満席です。始まると観戦できます'),
+					el('p', 'waiting', guide),
 				];
 			}
 			return [
@@ -66,6 +71,13 @@ export class Lobby {
 				),
 			];
 		});
+	}
+
+	/** 切断中の人を席から外す。戻ってくればまた座れるので、確かめずに外す */
+	#removeButton(seat: number, name: string) {
+		const node = button('action', () => this.#send({ type: 'remove', seat }), '外す');
+		node.setAttribute('aria-label', `${name}さんを席から外す`);
+		return node;
 	}
 }
 

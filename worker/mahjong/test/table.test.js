@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { legalActions } from '../game.js';
-import { createTable, dropReady, handle, seatOf, tableView } from '../table.js';
+import { createTable, handle, seatOf, tableView, tidySeats } from '../table.js';
+
+const MINUTE = 60 * 1000;
 
 /** 3 人（と観戦の 1 人）がいる部屋。online に入っている人だけが接続中 */
 function room() {
@@ -20,7 +22,10 @@ function room() {
 		for (const id of ['a', 'b', 'c']) send(id, { type: 'ready', value: true });
 		return table;
 	};
-	return { table, online, sent, send, startGame, view: (id) => tableView(table, { id, name: id }, context.isOnline) };
+	/** 接続の状態を卓に反映する。now は経過した時間 */
+	const tidy = (now) => tidySeats(table, now, context.isOnline);
+	const view = (id) => tableView(table, { id, name: id }, context.isOnline);
+	return { table, online, sent, send, startGame, tidy, view };
 }
 
 /** 適当に打って、until が成り立つまで進める */
@@ -50,14 +55,73 @@ test('3人が席に着いて準備すると始まる', () => {
 });
 
 test('接続が切れている人の準備は取り消し、席は次に来た人に譲る', () => {
-	const { table, online, send } = room();
+	const { table, online, send, tidy } = room();
 	for (const id of ['a', 'b', 'c']) send(id, { type: 'join' });
 	send('a', { type: 'ready', value: true });
 	online.delete('a');
-	assert.equal(dropReady(table, 'a'), true);
+	assert.equal(tidy(0), true);
 	assert.deepEqual(table.ready, [false, false, false]);
 	assert.equal(send('d', { type: 'join' }), null);
 	assert.deepEqual([seatOf(table, 'a'), seatOf(table, 'd')], [null, 0]);
+});
+
+test('対局前に接続が切れた人の席は、5分戻らなければ空く', () => {
+	const { table, online, send, tidy } = room();
+	const seated = () => table.seats.map((m) => m?.id ?? null);
+	for (const id of ['a', 'b']) send(id, { type: 'join' });
+	assert.equal(tidy(0), false, '全員つながっていれば、何も変わらない');
+	online.delete('a');
+	online.delete('b');
+	assert.equal(tidy(0), true);
+	online.add('b');
+	tidy(MINUTE);
+	online.delete('b');
+	tidy(2 * MINUTE);
+	assert.equal(tidy(5 * MINUTE - 1), false);
+	assert.deepEqual(seated(), ['a', 'b', null]);
+	assert.equal(tidy(5 * MINUTE), true);
+	assert.deepEqual(seated(), [null, 'b', null], '一度戻った人は、切れ直したときから数える');
+	tidy(7 * MINUTE);
+	assert.deepEqual(seated(), [null, null, null]);
+});
+
+test('切断中の人は、部屋にいる人なら誰でも席から外せる。外された人も座り直せる', () => {
+	const { table, online, send, startGame } = room();
+	for (const id of ['a', 'b']) send(id, { type: 'join' });
+	assert.equal(send('d', { type: 'remove', seat: 0 }), 'その席の人は接続中です');
+	online.delete('a');
+	for (const seat of [undefined, null, -1, 3, 0.5, '0']) {
+		assert.equal(send('d', { type: 'remove', seat }), 'その席はありません');
+	}
+	assert.equal(send('d', { type: 'remove', seat: 0 }), null);
+	assert.deepEqual([seatOf(table, 'a'), seatOf(table, 'b')], [null, 1]);
+	assert.equal(send('d', { type: 'remove', seat: 0 }), null, 'もう空いていれば何もしない');
+	online.add('a');
+	startGame();
+	online.delete('a');
+	assert.equal(send('d', { type: 'remove', seat: seatOf(table, 'a') }), '対局中です');
+});
+
+test('対局中に切れた人の席は残し、戻らないことだけを知らせる。対局が終わったら空ける', () => {
+	const { table, online, send, startGame, tidy, view } = room();
+	startGame();
+	const [x, y, z] = table.seats.map((m) => m.id);
+	const third = () => view(x).seats[2];
+	online.delete(z);
+	tidy(0);
+	assert.deepEqual([third().online, third().away], [false, false]);
+	tidy(MINUTE);
+	assert.equal(third().away, true);
+	tidy(60 * MINUTE);
+	assert.equal(seatOf(table, z), 2);
+	online.add(z);
+	tidy(61 * MINUTE);
+	assert.deepEqual([third().online, third().away], [true, false]);
+
+	online.delete(z);
+	for (const id of [x, y]) send(id, { type: 'abort', value: true });
+	assert.equal(table.game, null);
+	assert.deepEqual([seatOf(table, x), seatOf(table, y), seatOf(table, z)], [0, 1, null]);
 });
 
 test('古い画面からの操作と、ほかの人の操作は通らない', () => {
@@ -116,6 +180,30 @@ test('中止は、接続している参加者の全員が賛成したときだ�
 	for (const id of [x, y, z]) send(id, { type: 'abort', value: true });
 	assert.deepEqual([table.game, table.history], [null, []]);
 	assert.equal(send('d', { type: 'abort', value: true }), '対局は始まっていません');
+});
+
+test('返事を待っている間に相手の接続が切れたら、もう一度送れば中止できる', () => {
+	const { table, online, send, startGame } = room();
+	startGame();
+	const [x, y, z] = table.seats.map((m) => m.id);
+	send(x, { type: 'abort', value: true });
+	online.delete(y);
+	online.delete(z);
+	assert.ok(table.game);
+	send(x, { type: 'abort', value: true });
+	assert.equal(table.game, null);
+});
+
+test('見ている人が対局を終わらせられるのは、参加者が誰もつながっていないときだけ', () => {
+	const { table, online, send, startGame } = room();
+	startGame();
+	const [x, y, z] = table.seats.map((m) => m.id);
+	online.delete(x);
+	online.delete(y);
+	assert.equal(send('d', { type: 'abort', value: true }), '席に着いていません');
+	online.delete(z);
+	assert.equal(send('d', { type: 'abort', value: true }), null);
+	assert.deepEqual([table.game, table.seats, table.history], [null, [null, null, null], []]);
 });
 
 test('対局が終わると成績を残し、部屋に戻る。1段階ずつ画面に送る', () => {

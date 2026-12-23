@@ -1,6 +1,7 @@
 ---
 // 麻雀の部屋のルールの説明。内容は worker/mahjong/ の処理に合わせてある（変えるときは両方を直す）
 import { settleGame } from '../../worker/mahjong/final.js';
+import { SEAT_KEEP_MINUTES } from '../../worker/mahjong/limits.js';
 import { RANK_NAMES, ronPoints, tsumoPoints } from '../../worker/mahjong/score.js';
 
 const RANK_HAN = ['', '', '', '4〜5翻', '6〜7翻', '8〜10翻', '11〜12翻', '13翻〜', '夏のみ'];
@@ -197,7 +198,9 @@ const signed = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
 	<li>スマートフォンでは、牌を1回押すと選び、もう1回押すと切ります。メニューから、1回で切るようにもできます。</li>
 	<li>「北は自動」を押しておくと、引いた北を自動で抜きます。</li>
 	<li>「鳴かない」を押しておくと、その局の間はポンとカンを聞かれません（ロンは聞かれます）。</li>
-	<li>接続が切れても、開き直せば続きから打てます。切れた人の席は、観戦している人が引き継ぐこともできます。</li>
+	<li>対局中に接続が切れても、開き直せば続きから打てます。切れた人の席は、観戦している人が引き継ぐこともできます。</li>
+	<li>切れた人が戻らないときは、つながっている全員が賛成すると、対局を中止できます（成績は残りません）。</li>
+	<li>対局の前に接続が切れた人は、「外す」を押すと席から外れます。押さなくても、{SEAT_KEEP_MINUTES}分たつと外れます。</li>
 </ul>
 <p class="credit">
 	牌の絵の一部は <a href="https://github.com/FluffyStuff/riichi-mahjong-tiles">riichi-mahjong-tiles</a>（CC0）を使っています。

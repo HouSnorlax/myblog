@@ -25,6 +25,7 @@ function show(screen: Screen) {
 	} else {
 		void wakeLock?.release();
 		resultPanel.close();
+		find('abort').hidden = true;
 		document.title = PAGE_TITLE;
 	}
 }
@@ -130,7 +131,6 @@ function apply(state: State) {
 		if (resultPanel.isOpen) resultPanel.render(state, false);
 	}
 	drawAbort(state);
-	find('menu-abort').hidden = state.seat === null;
 	document.title = isMyTurn ? `● ${PAGE_TITLE}` : PAGE_TITLE;
 }
 
@@ -296,21 +296,64 @@ for (const node of document.querySelectorAll('[data-logout]')) {
 	});
 }
 
-find('menu-abort').addEventListener('click', () => send({ type: 'abort', value: true }));
+/** 自分のほかに、つながっている参加者がいるか */
+const hasOthers = ({ seats, seat }: State) => seats.some((member, i) => i !== seat && member?.online);
 
-/** 中止の提案。接続している 3 人が賛成したら、成績を残さずに部屋に戻る */
-function drawAbort({ aborting, seats, seat }: State) {
+/** 対局の中止を提案する。聞く相手がいなければその場で終わるので、先に確かめる */
+function proposeAbort() {
+	if (!current) return;
+	if (!hasOthers(current) && !window.confirm('対局を中止して部屋に戻りますか？この対局の成績は残りません。')) return;
+	send({ type: 'abort', value: true });
+}
+find('menu-abort').addEventListener('click', proposeAbort);
+
+/** 戻らない人を待つことにして、お知らせを閉じたか */
+let isWaiting = false;
+function keepWaiting() {
+	isWaiting = true;
+	if (current) drawAbort(current);
+}
+
+/** 対局の中止についてのお知らせ。出ている提案か、接続が切れたまま戻らない人がいることを知らせる */
+function drawAbort(state: State) {
+	const { aborting, game, seats, seat } = state;
+	const isAlone = !hasOthers(state);
+	// 観戦している人が終わらせられるのは、参加者が誰もつながっていないときだけ
+	const canAbort = seat !== null || isAlone;
+	const menuItem = find('menu-abort');
+	menuItem.hidden = !canAbort;
+	menuItem.textContent = isAlone ? '対局を中止する' : '対局の中止を提案する';
+
+	const hasAway = game !== null && game.phase !== 'final' && seats.some((member) => member?.away);
+	if (!hasAway) isWaiting = false;
+	const isStuck = hasAway && canAbort && !isWaiting;
+
 	const node = find('abort');
-	node.hidden = !aborting;
-	redraw(node, [aborting, seat], () => {
-		if (!aborting) return [];
-		const asked = seat !== null && !aborting.agreed.includes(seat);
+	node.hidden = !aborting && !isStuck;
+	redraw(node, [aborting, seats, seat, isStuck], () => {
+		if (aborting) return proposalNotice(state, aborting);
+		if (!isStuck) return [];
 		return [
-			el('p', '', `${seats[aborting.by]?.name ?? ''}さんが対局の中止を提案しています（賛成 ${aborting.agreed.length}人）`),
-			asked && button('small-button is-main', () => send({ type: 'abort', value: true }), '賛成'),
-			seat !== null && button('small-button', () => send({ type: 'abort', value: false }), asked ? '反対' : '取り下げる'),
+			el('p', '', '接続が切れたまま戻らない人がいます'),
+			button('small-button is-main', proposeAbort, isAlone ? '対局を中止する' : '中止を提案する'),
+			button('small-button', keepWaiting, '待つ'),
 		];
 	});
+}
+
+/** 中止の提案への返事を聞く。つながっている参加者が全員賛成したら、成績を残さずに部屋に戻る */
+function proposalNotice({ seats, seat }: State, { by, agreed }: NonNullable<State['aborting']>) {
+	const answer = (value: boolean, text: string) =>
+		button(value ? 'small-button is-main' : 'small-button', () => send({ type: 'abort', value }), text);
+	const asked = seat !== null && !agreed.includes(seat);
+	// 返事をしていない人の接続が切れて、残りの全員が賛成しているときは、もう一度送れば終わる
+	const isSettled = seats.every((member, i) => !member?.online || agreed.includes(i));
+	return [
+		el('p', '', `${seats[by]?.name ?? ''}さんが対局の中止を提案しています（賛成 ${agreed.length}人）`),
+		asked && answer(true, '賛成'),
+		seat !== null && !asked && isSettled && answer(true, '中止する'),
+		seat !== null && answer(false, asked ? '反対' : '取り下げる'),
+	];
 }
 
 document.addEventListener('visibilitychange', () => {

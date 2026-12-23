@@ -282,7 +282,7 @@ body[data-screen='lobby'] .screen-lobby {
 	flex-direction: column;
 	align-items: center;
 	justify-content: center;
-	min-height: 6.5rem;
+	min-height: 8rem;
 	padding: 0.75rem 0.5rem;
 	text-align: center;
 	background: var(--felt-light);
@@ -308,13 +308,23 @@ body[data-screen='lobby'] .screen-lobby {
 	font-weight: 700;
 }
 
-.seat-status {
+.seat-status,
+.seat .tag {
 	font-size: 0.85rem;
+}
+
+.seat-status {
 	color: var(--muted);
 }
 
 .seat.is-ready .seat-status {
 	color: var(--gold);
+}
+
+/* 「外す」ボタンの場所。接続が切れたときに席の大きさや文字の位置が変わらないよう、いつも空けておく */
+.seat-slot {
+	min-height: 44px;
+	margin-top: 0.5rem;
 }
 
 .lobby-actions {
@@ -1109,6 +1119,11 @@ body[data-screen='board'] {
 	inset: 0;
 	z-index: 1;
 	align-items: flex-end;
+}
+
+/* 何人も切れていると枠が大きくなるので、メニューを隠さないよう、設定の段の上に出す */
+.actions.is-watching.is-many {
+	inset: auto 0 calc(100% + var(--gap) * 2 + var(--bar));
 }
 
 /* 牌と同じ色では手牌に紛れるので、卓の上のボタンは濃い下地にする */
@@ -2235,6 +2250,12 @@ body[data-screen='board'] {
 	background: #ffe9b0;
 	border-radius: 8px;
 	box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+}
+
+.notice .small-button {
+	min-height: 40px;
+	padding: 0.3rem 1rem;
+	font-weight: 700;
 }
 
 .sheet {
