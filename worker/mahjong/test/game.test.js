@@ -10,6 +10,8 @@ const IDLE1 = '19m47p258s123567z';
 const IDLE2 = '19m258p369s12356z';
 /** 五・八索待ちのテンパイ（平和・断么九） */
 const READY = '234p678p234s6788s';
+/** 八索の嵌張待ちで、リーチしなければ役がない */
+const NO_YAKU = '123p678p234s99p79s';
 /** 手牌に関係のない表示牌（ドラは北と西） */
 const PLAIN = { 6: '3z3z', 7: '2z2z' };
 
@@ -21,6 +23,11 @@ const chipsOf = (win) => Object.fromEntries(win.chips);
 function tsumogiri(game, seat) {
 	play(game, seat, `discard:${game.hand.players[seat].drawn}`);
 	for (const other of [0, 1, 2]) if (legalActions(game, other).includes('pass')) play(game, other, 'pass');
+}
+
+/** 地和や人和にならないよう、1 枚切ったことにする */
+function skipFirstTurn(game, ...seats) {
+	for (const seat of seats) game.hand.players[seat].discards.push({ id: tiles('9p')[0], called: false });
 }
 
 function confirmAll(game) {
@@ -80,6 +87,7 @@ test('ロンは放銃者だけが払い、本場は2000点', () => {
 
 test('リーチの宣言牌でロンされたら、リーチは成立しない', () => {
 	const { game } = newGame({ hands: ['111p999p345s78s11z', READY, IDLE2], draws: '5s', stacks: PLAIN });
+	skipFirstTurn(game, 1);
 	play(game, 0, discardOf(game, 0, '5s', 'riichi'));
 	play(game, 1, 'ron');
 	// 平和・断么九・赤 5 で 3 翻
@@ -89,6 +97,7 @@ test('リーチの宣言牌でロンされたら、リーチは成立しない',
 test('ダブロン。2人の返事を待ち、本場と供託は放銃者の次に近い人だけがもらう', () => {
 	const { game } = newGame({ hands: [IDLE1, READY, '777z999p345s46s11z'], draws: '9s', stacks: PLAIN });
 	Object.assign(game, { honba: 1, sticks: 2, points: [33000, 35000, 35000] });
+	skipFirstTurn(game, 1, 2);
 	play(game, 0, discardOf(game, 0, '5s'));
 	play(game, 2, 'ron');
 	assert.equal(game.result, null, 'もう 1 人もロンできるので、まだ決まらない');
@@ -152,8 +161,7 @@ test('赤5の祝儀は1枚、金5は2枚。秋でも枚数は変わらない', (
 	const win = (last, supply) => {
 		const hands = ['19m47p289s123567z', `234p678prrgs88p6s${last}`, IDLE2];
 		const { game } = newGame({ hands, draws: '9p 8s', supply, stacks: PLAIN });
-		// 地和にならないよう、1 枚切ったことにする
-		game.hand.players[1].discards.push({ id: tiles('9p')[0], called: false });
+		skipFirstTurn(game, 1);
 		tsumogiri(game, 0);
 		play(game, 1, 'tsumo');
 		return game.result.wins[0];
@@ -168,6 +176,7 @@ test('四北四華は、ロンでも100枚ずつ全員からもらい、出目�
 		const plan = { hands: [IDLE1, READY, IDLE2], draws: '9p', stacks: { ...PLAIN, 8: '1m1m' } };
 		const { game, random } = newGame(plan, dice);
 		Object.assign(game.hand.players[1], { nuki: tiles(nuki), seasons: tiles(seasons) });
+		skipFirstTurn(game, 1);
 		play(game, 0, discardOf(game, 0, '8s'));
 		play(game, 1, 'ron');
 		const { chipDeltas, rolls, wins } = structuredClone(game.result);
@@ -219,6 +228,7 @@ test('リーチ前の白ポッチはただの白', () => {
 
 test('北は切れず、抜くと1枚補充する。国士無双は抜いた北でロンできる', () => {
 	const { game } = newGame({ hands: [IDLE1, '19m19p19s1235677z', IDLE2], draws: '4z', supply: '9p' });
+	skipFirstTurn(game, 1);
 	const discards = legalActions(game, 0).filter((a) => a.startsWith('discard:'));
 	assert.equal(
 		discards.some((a) => kindOf(Number(a.slice(8))) === NORTH),
@@ -348,6 +358,51 @@ test('親がアガれば連荘で本場が増え、子がアガれば親が移�
 	play(child, 1, 'roll', scripted([0, 1]));
 	confirmAll(child);
 	assert.deepEqual([child.round, child.honba], [1, 0]);
+});
+
+test('人和は、自分の最初のツモより前にロンしたときの純正役満で、ほかに役がなくてもアガれる', () => {
+	const first = newGame({ hands: [IDLE1, NO_YAKU, IDLE2], draws: '9p', stacks: PLAIN }).game;
+	play(first, 0, discardOf(first, 0, '8s'));
+	play(first, 1, 'ron');
+	const [win] = first.result.wins;
+	assert.deepEqual([win.yakuman, win.points, chipsOf(win)], [['人和'], 32000, { 純正役満: 10 }]);
+	assert.deepEqual([first.points, first.chips], [[3000, 67000, 35000], [-10, 10, 0]]);
+	assert.deepEqual(
+		first.result.rolls.map((r) => r.reason),
+		['純正役満'],
+	);
+
+	// 2 人目の子は、1 人目の子の最初の捨て牌でもアガれる。先に誰かが北を抜いていても消えない
+	const second = newGame({ hands: [IDLE2, IDLE1, NO_YAKU], draws: '4z 1p', supply: '1p', stacks: PLAIN }).game;
+	play(second, 0, 'nuki');
+	tsumogiri(second, 0);
+	play(second, 1, discardOf(second, 1, '8s'));
+	play(second, 2, 'ron');
+	assert.deepEqual(second.result.wins[0].yakuman, ['人和']);
+});
+
+test('人和は、自分が一度ツモった後や、誰かが鳴いた後には付かない', () => {
+	const drew = newGame({ hands: [IDLE2, NO_YAKU, IDLE1], draws: '1p 1p 1p', stacks: PLAIN }).game;
+	tsumogiri(drew, 0);
+	tsumogiri(drew, 1);
+	play(drew, 2, discardOf(drew, 2, '8s'));
+	assert.deepEqual(legalActions(drew, 1), [], '役がないのでロンできない');
+
+	const called = newGame({ hands: [IDLE2, NO_YAKU, '19m47p258s112567z'], draws: '1z', stacks: PLAIN }).game;
+	play(called, 0, discardOf(called, 0, '1z'));
+	const pon = legalActions(called, 2).find((a) => a.startsWith('pon:'));
+	play(called, 2, pon);
+	play(called, 2, discardOf(called, 2, '8s'));
+	assert.deepEqual([called.hand.players[1].discards.length, legalActions(called, 1)], [0, []]);
+});
+
+test('人和がほかの役満と重なると、点数は1つ分で祝儀が倍になる', () => {
+	const { game } = newGame({ hands: [IDLE1, '19m19p19s1235677z', IDLE2], draws: '4z', supply: '9p' });
+	play(game, 0, 'nuki');
+	play(game, 1, 'ron');
+	const [win] = game.result.wins;
+	assert.deepEqual([win.yakuman, win.rankName, win.points], [['国士無双', '人和'], '2倍役満', 32000]);
+	assert.deepEqual([chipsOf(win), game.chips], [{ '純正役満 ×2': 20 }, [-20, 20, 0]]);
 });
 
 test('0点以下で終わり、飛んだ人と飛ばした人の30は終局の精算に入る', () => {

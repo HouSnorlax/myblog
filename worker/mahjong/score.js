@@ -97,7 +97,7 @@ export function tsumoPoints(rank, dealerWins, payerIsDealer) {
  * @property {boolean} lastTile 山の最後の牌か
  * @property {boolean} rinshan
  * @property {boolean} chankan
- * @property {boolean} firstTurn 誰も鳴かないうちの最初のツモか
+ * @property {boolean} firstTurn 誰も鳴かないうちの、最初のツモか、それより前のロンか
  * @property {boolean} dealer
  * @property {number} seatWind
  * @property {number} roundWind
@@ -232,7 +232,8 @@ export function readings(ctx) {
 }
 
 function firstTurnYakuman(ctx) {
-	if (!ctx.firstTurn || !ctx.tsumo) return [];
+	if (!ctx.firstTurn) return [];
+	if (!ctx.tsumo) return ['人和'];
 	return [ctx.dealer ? '天和' : '地和'];
 }
 

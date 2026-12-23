@@ -129,7 +129,7 @@ function deal(game, random, wall = shuffledWall(random)) {
 		turn: dealer,
 		/** 'draw' 次の人がツモる / 'turn' ツモった（鳴いた）人の番 / 'call' 鳴きやロンの返事待ち */
 		state: 'draw',
-		/** 鳴きと槓の回数。0 のうちは天和・地和・ダブルリーチがある */
+		/** 鳴きと槓の回数。0 のうちは天和・地和・人和・ダブルリーチがある */
 		calls: 0,
 		/** 直前の補充が槓によるものか（嶺上開花） */
 		rinshan: false,
@@ -688,7 +688,7 @@ function winContext(game, seat, { kind, id, from, by, ura }) {
 		lastTile: last && (tsumo ? !hand.rinshan : by === 'discard'),
 		rinshan: tsumo && hand.rinshan,
 		chankan: by === 'kakan',
-		firstTurn: tsumo && hand.calls === 0 && player.discards.length === 0,
+		firstTurn: hand.calls === 0 && player.discards.length === 0,
 		dealer: seat === dealerOf(game),
 		seatWind: seatWindOf(game, seat),
 		roundWind: roundWindOf(game),
