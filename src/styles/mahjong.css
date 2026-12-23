@@ -620,10 +620,14 @@ body[data-screen='board'] {
 }
 
 .points {
+	/* 5 桁分の幅を取っておく。桁が変わるたびに、横の風が動かないように */
+	min-width: 5.6ch;
 	font-size: 1.3em;
 	font-weight: 700;
 	font-variant-numeric: tabular-nums;
 	line-height: 1.3;
+	text-align: center;
+	white-space: nowrap;
 }
 
 /* 番が来ている人の側の辺を光らせる */
@@ -1617,6 +1621,17 @@ body[data-screen='board'] {
 		min-height: 38px;
 		padding: 0.2rem 1rem;
 		font-size: 1rem;
+	}
+}
+
+/* 特に小さい画面では、左右の点数が 1 行に並ぶ大きさにする */
+@media (max-width: 340px) and (orientation: portrait), (max-height: 300px) and (orientation: landscape) {
+	.score {
+		gap: 0.15em;
+	}
+
+	.points {
+		font-size: 1em;
 	}
 }
 
