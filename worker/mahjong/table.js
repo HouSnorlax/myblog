@@ -1,8 +1,10 @@
-// 部屋（卓）の管理。席に着く・準備・対局の開始と終了・席の引き継ぎ・中止・成績。
+// 部屋（卓）の管理。席に着く・BOT・準備・対局の開始と終了・席の引き継ぎ・中止・成績。
 // 通信と保存は worker/mahjong/room.js の仕事で、ここは状態（table）を書き換えるだけ
 
+import { chooseAction } from './bot.js';
 import { SEATS, act, advance, createGame, legalActions } from './game.js';
 import { GAMES, SEAT_KEEP_MINUTES } from './limits.js';
+import { ruleOf } from './rules.js';
 import { viewFor } from './view.js';
 
 /** 残しておく成績の数（ゲームごと） */
@@ -17,6 +19,7 @@ const SEAT_KEEP_MS = SEAT_KEEP_MINUTES * 60 * 1000;
  * @property {string} name
  * @property {number} [leftAt] 接続が切れた時刻。つながっている間はない
  * @property {boolean} [away] 対局中に切れたまま、しばらく戻らないか
+ * @property {boolean} [bot] 人ではなく BOT か。BOT は接続を持たないが、いつも席にいて、準備もできているものとして扱う
  */
 
 export function createTable() {
@@ -61,7 +64,7 @@ export function tidySeats(table, now, isOnline) {
 	const before = JSON.stringify([table.seats, table.ready]);
 	for (const seat of SEATS) {
 		const member = table.seats[seat];
-		if (!member) continue;
+		if (!member || member.bot) continue;
 		if (isOnline(member.id)) {
 			table.seats[seat] = { id: member.id, name: member.name };
 			continue;
@@ -77,9 +80,16 @@ export function tidySeats(table, now, isOnline) {
 	return true;
 }
 
+/** 席を空ける。人が誰もいなくなったら、BOT も席を立つ */
 function vacate(table, seat) {
 	table.seats[seat] = null;
-	table.ready[seat] = false;
+	if (!table.seats.some((member) => member && !member.bot)) table.seats = [null, null, null];
+	table.ready = table.ready.map((ready, i) => ready && table.seats[i] !== null);
+}
+
+/** 準備を取り消す。keep の席の準備だけは残す */
+function resetReady(table, keep) {
+	table.ready = table.seats.map((member, i) => Boolean(member?.bot) || (i === keep && table.ready[i]));
 }
 
 /**
@@ -101,13 +111,21 @@ export function handle(table, member, message, context) {
 		if (table.game) table.game.events = [];
 		return null;
 	};
+	const isHere = (m) => Boolean(m.bot) || isOnline(m.id);
+	const startIfReady = () => {
+		if (table.ready.every(Boolean) && table.seats.every((m) => m && isHere(m))) start(table, random);
+		changed();
+		if (table.game) runAhead(table, context, changed);
+		return null;
+	};
 
 	switch (message.type) {
 		case 'join': {
 			if (table.game) return '対局中です';
 			if (seat !== null) return null;
-			// 空いている席がなければ、接続が切れている人の席に入る
+			// 空いている席がなければ、BOT か、接続が切れている人の席に入る
 			let free = table.seats.indexOf(null);
+			if (free === -1) free = table.seats.findIndex((m) => m.bot);
 			if (free === -1) free = table.seats.findIndex((m) => !isOnline(m.id));
 			if (free === -1) return '満席です';
 			table.seats[free] = { id: member.id, name: member.name };
@@ -120,7 +138,20 @@ export function handle(table, member, message, context) {
 			vacate(table, seat);
 			return changed();
 		}
-		// 接続が切れている人を席から外す。戻ってくれば、また空いている席に座れる
+		// 空いている席に BOT を入れる。3 人そろうのを待っていた人が、知らないうちに BOT と打ち始めないよう、
+		// ほかの人には準備し直してもらう
+		case 'bot': {
+			if (table.game) return '対局中です';
+			if (seat === null) return '先に席に着いてください';
+			const target = message.seat;
+			if (!SEATS.includes(target)) return 'その席はありません';
+			if (table.seats[target]) return null;
+			const number = table.seats.some((m) => m?.id === 'bot-1') ? 2 : 1;
+			table.seats[target] = { id: `bot-${number}`, name: `BOT ${number}`, bot: true };
+			resetReady(table, seat);
+			return startIfReady();
+		}
+		// BOT か、接続が切れている人を席から外す。切れた人は、戻ってくればまた空いている席に座れる
 		case 'remove': {
 			if (table.game) return '対局中です';
 			const target = message.seat;
@@ -137,7 +168,7 @@ export function handle(table, member, message, context) {
 			if (typeof rule !== 'string' || !Object.hasOwn(GAMES, rule)) return 'そのゲームはありません';
 			if (rule === ruleNameOf(table)) return null;
 			table.rule = rule;
-			table.ready = [false, false, false];
+			resetReady(table);
 			return changed();
 		}
 		case 'ready': {
@@ -149,10 +180,7 @@ export function handle(table, member, message, context) {
 				return `打つゲームは${GAMES[name]}です。画面と違うときは、ページを読み込み直してください`;
 			}
 			table.ready[seat] = message.value === true;
-			if (table.ready.every(Boolean) && table.seats.every((m) => m && isOnline(m.id))) start(table, random);
-			changed();
-			if (table.game) runAhead(table, context, changed);
-			return null;
+			return startIfReady();
 		}
 		case 'act': {
 			if (!table.game) return '対局は始まっていません';
@@ -164,19 +192,29 @@ export function handle(table, member, message, context) {
 			runAhead(table, context, changed);
 			return null;
 		}
+		// 画面が、ここまでを見せ終わった。BOT の番なら 1 手だけ進める（速すぎて目が追えなくならないように）。
+		// 席に着いている人の画面から 1 つずつ届くので、2 つ目からは番号が古くなっていて、何もしない
+		case 'next': {
+			const bot = botToMove(table);
+			if (seat === null || bot === null || message.version !== table.version) return null;
+			act(table.game, bot, botChoice(table.game, bot), random);
+			changed();
+			runAhead(table, context, changed);
+			return null;
+		}
 		case 'takeover': {
 			if (!table.game) return '対局は始まっていません';
 			if (seat !== null) return 'すでに席に着いています';
 			const target = message.seat;
 			if (!SEATS.includes(target)) return 'その席はありません';
-			if (isOnline(table.seats[target].id)) return 'その席の人は接続中です';
+			if (isHere(table.seats[target])) return 'その席の人は接続中です';
 			table.seats[target] = { id: member.id, name: member.name };
 			table.aborting = null;
 			return changed();
 		}
 		case 'abort': {
 			if (!table.game) return '対局は始まっていません';
-			const playing = SEATS.filter((s) => isOnline(table.seats[s].id));
+			const playing = SEATS.filter((s) => !table.seats[s].bot && isOnline(table.seats[s].id));
 			// 席の人が誰もつながっていなければ、見ている人が終わらせてよい
 			if (seat === null && playing.length > 0) return '席に着いていません';
 			if (message.value !== true) {
@@ -231,11 +269,21 @@ function start(table, random) {
 	table.game = createGame(random, ruleNameOf(table));
 }
 
-/** 人の操作を待つところまで進める。対局が終わったら成績を残して部屋に戻る */
-function runAhead(table, { now, isOnline }, changed) {
-	while (advance(table.game)) changed();
+/** 人の操作か、BOT の番が来るまで進める。対局が終わったら成績を残して部屋に戻る */
+function runAhead(table, { now, isOnline, random }, changed) {
+	for (;;) {
+		if (advance(table.game)) changed();
+		else if (!answerAsBots(table, random, changed)) break;
+	}
 	const { final } = table.game;
 	if (!final) return;
+	// 成績は、人だけで打った対局のものを残す
+	if (!table.seats.some((m) => m.bot)) addHistory(table, final, now);
+	finish(table, isOnline);
+	changed();
+}
+
+function addHistory(table, final, now) {
 	const rule = ruleNameOf(table.game);
 	table.history.push({
 		at: now,
@@ -249,16 +297,57 @@ function runAhead(table, { now, isOnline }, changed) {
 	const same = table.history.filter((entry) => ruleNameOf(entry) === rule);
 	const dropped = new Set(same.slice(0, -HISTORY_LIMIT));
 	table.history = table.history.filter((entry) => !dropped.has(entry));
-	finish(table, isOnline);
-	changed();
 }
 
 /** 対局を終えて部屋に戻る。接続が切れている人の席は空ける */
 function finish(table, isOnline) {
 	table.game = null;
 	table.aborting = null;
-	table.ready = [false, false, false];
-	for (const seat of SEATS) if (!isOnline(table.seats[seat].id)) vacate(table, seat);
+	resetReady(table);
+	for (const seat of SEATS) {
+		const member = table.seats[seat];
+		if (member && !member.bot && !isOnline(member.id)) vacate(table, seat);
+	}
+}
+
+// ---------------------------------------------------------------- BOT
+
+/** 1 手選ぶか、サイコロを振る番になっている BOT の席。画面に見せる間を空けるため、next が届くまで進めない */
+function botToMove({ game, seats }) {
+	if (!game?.hand) return null;
+	const { hand, result } = game;
+	const seat = result ? result.rolls.find((roll) => !roll.done)?.seat : hand.state === 'turn' ? hand.turn : undefined;
+	return seats[seat]?.bot ? seat : null;
+}
+
+/** 鳴くかどうかと、結果の確認には、BOT はすぐに答える。答えることがあれば true */
+function answerAsBots(table, random, changed) {
+	const { game, seats } = table;
+	let hasAnswered = false;
+	for (const seat of SEATS) {
+		if (!seats[seat].bot || seat === botToMove(table) || legalActions(game, seat).length === 0) continue;
+		act(game, seat, botChoice(game, seat), random);
+		hasAnswered = true;
+	}
+	if (!hasAnswered) return false;
+	// ほかの人の返事を待つか、次のツモに進むだけなら、画面は変わらない。BOT が鳴けたかどうかが分からないよう、何も送らない
+	if (game.hand?.state !== 'call' && game.hand?.state !== 'draw') changed();
+	return true;
+}
+
+/** BOT の選んだ操作。BOT には、その席の人の画面に送るものと同じ内容だけを渡す */
+function botChoice(game, seat) {
+	const view = viewFor(game, seat);
+	const { actions } = view.me;
+	try {
+		const action = chooseAction(view, ruleOf(game));
+		if (actions.includes(action)) return action;
+		console.error('mahjong bot chose an impossible action:', action);
+	} catch (err) {
+		console.error('mahjong bot failed:', err instanceof Error ? err.stack : String(err));
+	}
+	// 考えられなかったときも、対局は止めない。最後にあるのは、鳴かないか、引いた牌を切る操作
+	return actions.at(-1);
 }
 
 /**
@@ -275,9 +364,19 @@ export function tableView(table, member, isOnline) {
 		name: member.name,
 		seat,
 		seats: table.seats.map((m, i) =>
-			m ? { name: m.name, online: isOnline(m.id), away: Boolean(m.away), ready: table.ready[i] } : null,
+			m
+				? {
+						name: m.name,
+						bot: Boolean(m.bot),
+						online: Boolean(m.bot) || isOnline(m.id),
+						away: Boolean(m.away),
+						ready: table.ready[i],
+					}
+				: null,
 		),
 		aborting: table.aborting,
+		/** BOT の番か。見せ終わった画面が、next を送って 1 手進める */
+		botTurn: botToMove(table) !== null,
 		rule: ruleNameOf(table.game ?? table),
 		game: table.game ? viewFor(table.game, seat) : null,
 		events: table.game?.events ?? [],

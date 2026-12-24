@@ -1,7 +1,7 @@
 // 対局が始まる前の部屋。打つゲーム・席・準備・これまでの成績
 import { GAMES } from '../../../worker/mahjong/limits.js';
 import { button, el, plain, redraw, signClass, signed } from './dom';
-import type { HistoryEntry, RuleName, State } from './types';
+import type { HistoryEntry, RuleName, Seat, State } from './types';
 
 const RULES = Object.keys(GAMES) as RuleName[];
 const GAME_NOTES: Record<RuleName, string> = {
@@ -33,7 +33,16 @@ export class Lobby {
 
 		redraw(this.#seats, [seats, seat], () =>
 			seats.map((member, i) => {
-				if (!member) return el('li', 'seat is-empty', el('span', 'seat-name', '空席'));
+				if (!member) {
+					// 何も入れない行も空けておく（人や BOT が入ったときに、文字やボタンの位置が変わらないように）
+					return el(
+						'li',
+						'seat is-empty',
+						el('span', 'seat-name', '空席'),
+						el('span', 'seat-status', '\u00a0'),
+						el('span', 'seat-slot', seat !== null && this.#botButton(i)),
+					);
+				}
 				const status = member.online
 					? el('span', 'seat-status', member.ready ? '準備完了' : '準備中')
 					: el('span', 'tag is-offline', '切断中');
@@ -42,16 +51,17 @@ export class Lobby {
 					`seat ${member.ready ? 'is-ready' : ''} ${i === seat ? 'is-me' : ''}`,
 					el('span', 'seat-name', member.name),
 					status,
-					el('span', 'seat-slot', !member.online && this.#removeButton(i, member.name)),
+					el('span', 'seat-slot', (member.bot || !member.online) && this.#removeButton(i, member)),
 				);
 			}),
 		);
 
 		const ready = seat !== null && Boolean(seats[seat]?.ready);
-		// 席に着いていない人への案内。空席がなくても、切断中の人の席には着ける（「外す」を押さなくてもよい）
-		const canJoin = seats.some((m) => !m?.online);
-		const full = canJoin ? '切断中の人の席に着けます' : '満席です。始まると観戦できます';
-		const guide = seats.includes(null) ? '空いている席があります' : full;
+		// 席に着いていない人への案内。空席がなくても、BOT か切断中の人の席には着ける（「外す」を押さなくてもよい）
+		const hasBot = seats.some((m) => m?.bot);
+		const canJoin = hasBot || seats.some((m) => !m?.online);
+		const full = hasBot ? 'BOTと代わって席に着けます' : canJoin ? '切断中の人の席に着けます' : '満席です。始まると観戦できます';
+		const guide = seats.includes(null) ? '空いている席があります。3人そろわなくても、BOTを入れて打てます' : full;
 		redraw(this.#actions, seat === null ? guide : [seat, ready, rule], () => {
 			if (seat === null) {
 				return [
@@ -67,6 +77,7 @@ export class Lobby {
 				),
 				button('action is-pass', () => this.#send({ type: 'leave' }), '席を立つ'),
 				el('p', 'waiting', '3人が準備すると始まります。親と席順はくじ引きで決まります'),
+				el('p', 'waiting', 'BOTが入った対局は、成績に残りません'),
 			];
 		});
 
@@ -91,10 +102,14 @@ export class Lobby {
 		return node;
 	}
 
-	/** 切断中の人を席から外す。戻ってくればまた座れるので、確かめずに外す */
-	#removeButton(seat: number, name: string) {
+	#botButton(seat: number) {
+		return button('action', () => this.#send({ type: 'bot', seat }), el('span', '', 'BOTを', el('wbr'), '入れる'));
+	}
+
+	/** BOT か、切断中の人を席から外す。戻ってくればまた座れるので、確かめずに外す */
+	#removeButton(seat: number, { name, bot }: Seat) {
 		const node = button('action', () => this.#send({ type: 'remove', seat }), '外す');
-		node.setAttribute('aria-label', `${name}さんを席から外す`);
+		node.setAttribute('aria-label', `${name}${bot ? '' : 'さん'}を席から外す`);
 		return node;
 	}
 

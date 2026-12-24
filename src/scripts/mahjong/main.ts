@@ -4,9 +4,9 @@ import { Board } from './board';
 import { Connection, getSession, login, logout } from './connection';
 import { button, el, preloadTiles, redraw } from './dom';
 import { Lobby } from './lobby';
-import { ResultPanel, drawFinal } from './result';
+import { ResultPanel, drawFinal, flipSeconds } from './result';
 import { loadSettings, saveSettings } from './settings';
-import type { GameEvent, State } from './types';
+import type { GameEvent, PlayView, State } from './types';
 
 const PAGE_TITLE = document.title;
 const NAME_STORAGE_KEY = 'mahjong-name';
@@ -144,16 +144,30 @@ function autoAction({ game }: State) {
 	return null;
 }
 
-/** 見せ終わったところですること。結果を開き、自動の操作をする */
+let botTimer = 0;
+
+/** 見せ終わったところですること。結果を開き、BOT の番を進め、自動の操作をする */
 function settle() {
-	const game = current?.game;
-	if (!current || !game || game.phase === 'final' || queue.length > 0) return;
-	if (game.phase === 'result') {
-		if (!resultPanel.isOpen) resultPanel.render(current, pending);
+	const state = current;
+	const game = state?.game;
+	if (!state || !game || game.phase === 'final' || queue.length > 0) return;
+	if (game.phase === 'result' && !resultPanel.isOpen) resultPanel.render(state, pending);
+
+	window.clearTimeout(botTimer);
+	if (state.botTurn && state.seat !== null) {
+		botTimer = window.setTimeout(() => connection.send({ type: 'next', version: state.version }), botDelay(game, state.events));
 		return;
 	}
-	const action = autoAction(current);
+	const action = autoAction(state);
 	if (action) act(action);
+}
+
+/** BOT の次の 1 手までの間（ミリ秒）。サイコロは、アガりの内容を見せて、牌をめくり終わってから振る */
+function botDelay({ result }: PlayView, events: GameEvent[]) {
+	// 隠れたタブでは見せる間を空けないので、その分を待つ（続けて送りすぎると、部屋から切られる）
+	if (!result) return document.hidden ? 1000 : 250;
+	const isNew = events.some((e) => e.type === 'result');
+	return 1000 + (isNew ? Math.max(0, ...result.wins.map(flipSeconds)) * 1000 : 0);
 }
 
 function act(action: string) {
@@ -314,8 +328,8 @@ for (const node of document.querySelectorAll('[data-logout]')) {
 	});
 }
 
-/** 自分のほかに、つながっている参加者がいるか */
-const hasOthers = ({ seats, seat }: State) => seats.some((member, i) => i !== seat && member?.online);
+/** 自分のほかに、つながっている参加者がいるか（BOT は数えない） */
+const hasOthers = ({ seats, seat }: State) => seats.some((member, i) => i !== seat && member?.online && !member.bot);
 
 /** 対局の中止を提案する。聞く相手がいなければその場で終わるので、先に確かめる */
 function proposeAbort() {
@@ -365,7 +379,7 @@ function proposalNotice({ seats, seat }: State, { by, agreed }: NonNullable<Stat
 		button(value ? 'small-button is-main' : 'small-button', () => send({ type: 'abort', value }), text);
 	const asked = seat !== null && !agreed.includes(seat);
 	// 返事をしていない人の接続が切れて、残りの全員が賛成しているときは、もう一度送れば終わる
-	const isSettled = seats.every((member, i) => !member?.online || agreed.includes(i));
+	const isSettled = seats.every((member, i) => !member?.online || member.bot || agreed.includes(i));
 	return [
 		el('p', '', `${seats[by]?.name ?? ''}さんが対局の中止を提案しています（賛成 ${agreed.length}人）`),
 		asked && answer(true, '賛成'),

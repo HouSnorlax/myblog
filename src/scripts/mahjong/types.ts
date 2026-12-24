@@ -153,6 +153,8 @@ export interface HistoryEntry extends Omit<FinalView, 'parts'> {
 
 export interface Seat {
 	name: string;
+	/** 人ではなく BOT か。いつも接続中で、準備もできている */
+	bot: boolean;
 	online: boolean;
 	/** 接続が切れたまま、しばらく戻らないか */
 	away: boolean;
@@ -176,6 +178,8 @@ export interface State {
 	seat: number | null;
 	seats: (Seat | null)[];
 	aborting: { by: number; agreed: number[] } | null;
+	/** BOT の番か。見せ終わったら next を送って、1 手進めてもらう */
+	botTurn: boolean;
 	/** 選んでいるゲーム（対局中はそのゲーム） */
 	rule: RuleName;
 	game: PlayView | { phase: 'final'; final: FinalView } | null;

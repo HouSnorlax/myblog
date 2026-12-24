@@ -206,6 +206,7 @@ export class MahjongRoom extends DurableObject {
 	 */
 	#receive(member, message) {
 		const outbox = [];
+		const { version } = this.table;
 		try {
 			const refusal = handle(this.table, member, message, {
 				random: randomInt,
@@ -214,6 +215,8 @@ export class MahjongRoom extends DurableObject {
 				emit: () => outbox.push(...this.#compose()),
 			});
 			if (refusal) return refusal;
+			// 何も変わらない連絡（ほかの人の画面が先に BOT の番を進めたときなど）は、保存しない
+			if (this.table.version === version) return null;
 			this.ctx.storage.kv.put(TABLE_KEY, this.table);
 		} catch (err) {
 			console.error('mahjong room failed:', err instanceof Error ? err.stack : String(err));

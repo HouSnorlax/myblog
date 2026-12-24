@@ -6,6 +6,8 @@ import type { FinalView, Flips, PlayView, Roll, RuleName, State, Win } from './t
 
 /** アリスとチューリップを 1 組ずつめくって見せる間隔（秒） */
 const FLIP_SECONDS = 0.7;
+/** めくり終わるまでの時間（秒） */
+export const flipSeconds = ({ flips }: Win) => (flips ? 0.5 + flips.steps.length * FLIP_SECONDS : 0);
 
 export class ResultPanel {
 	#root: HTMLElement;
@@ -134,7 +136,6 @@ function winSection(win: Win, game: PlayView, nameOf: (seat: number) => string) 
 		),
 	);
 
-	const flipSeconds = win.flips ? 0.5 + win.flips.steps.length * FLIP_SECONDS : 0;
 	if (win.flips) section.append(flipLine(win.flips));
 	const { chipTotal, allChips, doubles = [] } = win;
 	const times = 1 + doubles.length;
@@ -156,7 +157,7 @@ function winSection(win: Win, game: PlayView, nameOf: (seat: number) => string) 
 		times > 1 && chipTotal > 0 && el('p', 'win-double', `${doubles.join('・')}で${times}倍（${chipTotal / times}枚 → ${chipTotal}枚）`),
 		chipTotal + allChips > 0 && el('strong', 'win-chip-total', total),
 	);
-	chips.style.animationDelay = `${flipSeconds}s`;
+	chips.style.animationDelay = `${flipSeconds(win)}s`;
 	section.append(chips);
 	return section;
 }

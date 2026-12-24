@@ -29,7 +29,8 @@ import { indicatorsOf, remainingOf, supply, uraIndicatorsOf } from './wall.js';
 
 export const SEATS = [0, 1, 2];
 const RIICHI_POINTS = 1000;
-const LAST_ROUND = 5;
+/** 南3局。局は 0 から数える */
+export const LAST_ROUND = 5;
 const NOTEN_POINTS = 2000;
 const MAX_KANS = 4;
 
@@ -347,7 +348,7 @@ function chiPairs(tiles, kind) {
 }
 
 /** 喰い替えになるので、鳴いた直後に切れない種類。鳴いた牌と同じ牌と、チーした順子の反対の端につながる牌 */
-function bannedAfterCall(name, pair, kind) {
+export function bannedAfterCall(name, pair, kind) {
 	if (name === 'pon') return [kind];
 	const start = Math.min(kind, ...pair.map(kindOf));
 	const banned = [kind];

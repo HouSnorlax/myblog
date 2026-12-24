@@ -398,10 +398,17 @@ body[data-screen='lobby'] .screen-lobby {
 	color: var(--gold);
 }
 
-/* 「外す」ボタンの場所。接続が切れたときに席の大きさや文字の位置が変わらないよう、いつも空けておく */
+/* 「BOTを入れる」と「外す」の場所。席の大きさや文字の位置が変わらないよう、ボタンがなくても空けておく */
 .seat-slot {
 	min-height: 44px;
 	margin-top: 0.5rem;
+}
+
+/* 狭い画面では「BOTを」と「入れる」の間で折り返して、同じ高さに収める */
+.seat-slot .action {
+	padding: 0 0.5rem;
+	font-size: 0.9rem;
+	word-break: keep-all;
 }
 
 .lobby-actions {
