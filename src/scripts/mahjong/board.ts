@@ -6,6 +6,8 @@ import type { Settings } from './settings';
 import type { GameEvent, Meld, OwnView, PlayView, PlayerView, State, Wait } from './types';
 
 type Place = 'left' | 'right' | 'me';
+/** 手牌を押したときにすること */
+type Mode = 'discard' | 'riichi' | 'ragna';
 const PLACES: Place[] = ['left', 'right', 'me'];
 
 const WINDS = new Map([
@@ -19,6 +21,9 @@ const CALLED: Record<string, string> = { discard: '捨て牌', nuki: '抜いた�
 
 /** 河がこの枚数を超えたら 4 段目になる（1 段は 6 枚） */
 const THREE_ROWS = 18;
+
+/** 南3局。round は 0 から数える */
+export const LAST_ROUND = 5;
 
 export const roundName = (round: number) => `${round < 3 ? '東' : '南'}${(round % 3) + 1}局`;
 
@@ -43,7 +48,7 @@ const createSeat = (place: Place) => ({
 	score: el('div', `score score-${place}`),
 	/** 相手の伏せた手牌。自分の手牌は #hand に出す */
 	concealed: el('div', 'concealed'),
-	/** 季節牌と、抜いた北 */
+	/** 自動で抜いた季節牌や五萬と、抜いた北 */
 	extras: el('div', 'extras'),
 	melds: el('div', 'melds'),
 	river: el('div', 'river'),
@@ -62,8 +67,10 @@ export class Board {
 
 	#state: State | null = null;
 	#live = false;
-	/** リーチする牌を選んでいるか */
-	#riichiMode = false;
+	/** リーチやラグナ立直のボタンを押すと、切る牌を選ぶ間だけ変わる */
+	#mode: Mode = 'discard';
+	/** チーに使う牌を選んでいるか */
+	#isChoosingChi = false;
 	/** 1 回目のタップで選んだ牌 */
 	#selected: number | null = null;
 	/** マウスを乗せている牌（リーチの待ちを見せる） */
@@ -113,7 +120,8 @@ export class Board {
 		this.#state = state;
 		this.#live = live;
 		const { me } = game;
-		if (!me?.actions.some((a) => a.startsWith('riichi:'))) this.#riichiMode = false;
+		if (!me || withPrefix(me.actions, this.#mode).length === 0) this.#mode = 'discard';
+		if (!me || withPrefix(me.actions, 'chi').length === 0) this.#isChoosingChi = false;
 		if (!me || ![...me.tiles, me.drawn].includes(this.#selected)) this.#selected = null;
 
 		this.#drawCenter(state, game);
@@ -145,19 +153,20 @@ export class Board {
 		const isDealer = seat === game.dealer;
 		const called = this.#available().includes('pass') ? game.me?.target?.id : null;
 
+		const points = plain(game.points[seat]);
 		score.classList.toggle('is-turn', game.phase === 'play' && game.turn === seat);
-		redraw(score, [player.wind, isDealer, game.points[seat], player.riichi], () => [
+		redraw(score, [player.wind, isDealer, game.points[seat], player.riichi, player.ragna], () => [
 			el('span', isDealer ? 'wind is-dealer' : 'wind', WINDS.get(player.wind)),
-			el('span', 'points', plain(game.points[seat])),
-			player.riichi && el('span', 'stick'),
+			el('span', points.length > '35,000'.length ? 'points is-long' : 'points', points),
+			player.riichi && riichiStick(player.ragna),
 		]);
 
 		// 狭い画面でも切れないよう、札は 1 つだけにする（リーチは、リーチ棒と横向きの牌でも分かる）
 		const tag =
 			member?.online === false
 				? el('span', 'tag is-offline', '切断中')
-				: player.riichi && el('span', 'tag is-riichi', 'リーチ');
-		redraw(plate, [member, player.yakitori, game.chips[seat], player.riichi], () => [
+				: player.riichi && el('span', `tag ${player.ragna ? 'is-ragna' : 'is-riichi'}`, player.ragna ? 'ラグナ' : 'リーチ');
+		redraw(plate, [member, player.yakitori, game.chips[seat], player.riichi, player.ragna], () => [
 			el('span', 'name', player.yakitori && birdMark(), el('span', 'name-text', member?.name)),
 			el('span', `chips ${signClass(game.chips[seat])}`, `祝儀 ${signed(game.chips[seat])}`),
 			tag,
@@ -165,10 +174,12 @@ export class Board {
 
 		if (place !== 'me') redraw(concealed, [player.tiles, player.count, player.drew], () => concealedTiles(player));
 		redraw(extras, [player.seasons, player.nuki, dora, player.nuki.includes(called ?? -1)], () => [
-			el('span', 'seasons', ...player.seasons.map((id) => tile(id))),
+			el('span', 'seasons', ...player.seasons.map((id) => tile(id, doraClass(id, dora)))),
 			el('span', 'nuki', ...player.nuki.map((id) => tile(id, `${doraClass(id, dora)} ${id === called ? 'is-called' : ''}`))),
 		]);
 		redraw(melds, [player.melds, dora], () => player.melds.map((meld) => meldTiles(meld, seat, dora)));
+		melds.style.setProperty('--melds', String(player.melds.length || 1));
+		melds.style.setProperty('--length', String(player.melds.reduce((sum, meld) => sum + meldLength(meld), 0) || 1));
 
 		river.classList.toggle('is-long', player.river.length > THREE_ROWS);
 		const lit = patternCells(state.events, 'river', seat);
@@ -216,7 +227,8 @@ export class Board {
 	#drawHand() {
 		const me = this.#ownView();
 		const game = this.#state?.game as PlayView;
-		this.#hand.classList.toggle('is-choosing', this.#riichiMode);
+		this.#hand.classList.toggle('is-choosing', this.#mode !== 'discard');
+		this.#hand.classList.toggle('is-ragna', this.#mode === 'ragna');
 		if (!me) {
 			// 観戦中は、手前の人の伏せた手牌を出す
 			const player = game.players[seatsAround(0).me];
@@ -225,16 +237,15 @@ export class Board {
 			);
 			return;
 		}
-		const verb = this.#riichiMode ? 'riichi:' : 'discard:';
+		const mode = this.#mode;
 		const available = this.#available();
-		const choices = available.filter((a) => a.startsWith(verb)).map((a) => Number(a.slice(verb.length)));
-		// 印を付ける牌。リーチするときは切れる牌、鳴けるときは使う牌（対象と同じ種類）
-		const canCall = available.some((a) => a.startsWith('pon:'));
-		const called = me.target && canCall ? me.tiles.filter((id) => kindOf(id) === kindOf(me.target!.id)) : [];
-		const usable = this.#riichiMode ? choices : called;
+		const choices = withPrefix(available, mode).flatMap(tilesOf);
+		// 印を付ける牌。リーチするときは切れる牌、鳴けるときは使う牌
+		const callKinds = [...withPrefix(available, 'pon'), ...withPrefix(available, 'chi')].flatMap(tilesOf).map(kindOf);
+		const usable = mode === 'discard' ? me.tiles.filter((id) => callKinds.includes(kindOf(id))) : choices;
 		const dora = doraKinds(game);
 		const drew = this.#state?.events.some((e) => e.type === 'draw' && e.seat === me.seat) ?? false;
-		redraw(this.#hand, [me.tiles, me.drawn, choices, this.#riichiMode, this.#selected, usable, dora], () => {
+		redraw(this.#hand, [me.tiles, me.drawn, choices, mode, this.#selected, usable, dora], () => {
 			const handTile = (id: number, isDrawn = false) => {
 				const node = el(
 					'button',
@@ -246,7 +257,7 @@ export class Board {
 				node.disabled = !choices.includes(id);
 				node.classList.toggle('is-selected', id === this.#selected);
 				node.classList.toggle('is-usable', usable.includes(id));
-				node.setAttribute('aria-label', `${tileName(id)}${this.#riichiMode ? 'でリーチ' : 'を切る'}`);
+				node.setAttribute('aria-label', `${tileName(id)}${{ discard: 'を切る', riichi: 'でリーチ', ragna: 'でラグナ立直' }[mode]}`);
 				return node;
 			};
 			return [...me.tiles.map((id) => handTile(id)), me.drawn !== null && handTile(me.drawn, true)];
@@ -254,7 +265,7 @@ export class Board {
 	}
 
 	#choose(id: number, twoTaps: boolean) {
-		const action = `${this.#riichiMode ? 'riichi' : 'discard'}:${id}`;
+		const action = `${this.#mode}:${id}`;
 		if (!this.#available().includes(action)) return;
 		if (twoTaps && this.#selected !== id) {
 			this.#selected = id;
@@ -266,7 +277,8 @@ export class Board {
 
 	#act(action: string) {
 		this.#live = false;
-		this.#riichiMode = false;
+		this.#mode = 'discard';
+		this.#isChoosingChi = false;
 		this.#selected = null;
 		this.#options.act(action);
 		this.#drawOwn();
@@ -275,16 +287,18 @@ export class Board {
 	#drawActions() {
 		const actions = this.#available();
 		const me = this.#ownView();
-		const riichiTile = this.#riichiMode ? this.#riichiTile() : null;
+		const isDeclaring = this.#mode !== 'discard';
+		const riichiTile = isDeclaring ? this.#riichiTile() : null;
 		const watching = this.#state?.seat === null;
 		const away = watching ? seatsAway(this.#state!) : [];
 		this.#actions.classList.toggle('is-watching', watching);
 		this.#actions.classList.toggle('is-many', away.length > 1);
 		const names = away.map((seat) => this.#state?.seats[seat]?.name ?? '');
-		redraw(this.#actions, [actions, this.#riichiMode, riichiTile, me?.target, away, names], () => {
+		redraw(this.#actions, [actions, this.#mode, this.#isChoosingChi, riichiTile, me?.target, away, names], () => {
 			if (away.length > 0) return [this.#takeOverPrompt(away, names)];
 			if (!me) return [];
-			if (this.#riichiMode) return [this.#riichiPrompt(me, riichiTile)];
+			if (isDeclaring) return [this.#riichiPrompt(me, riichiTile)];
+			if (this.#isChoosingChi) return [this.#chiPrompt(me, withPrefix(actions, 'chi'))];
 			return [actions.includes('pass') ? this.#callPrompt(me, actions) : this.#turnPrompt(actions)];
 		});
 	}
@@ -293,11 +307,21 @@ export class Board {
 		return button(`action ${className}`, () => this.#act(action), ...content);
 	}
 
-	#riichiButton(className: string, text: string) {
-		const toggle = () => {
-			this.#riichiMode = !this.#riichiMode;
+	/** 手牌を押したときにすることを切り替えるボタン */
+	#modeButton(className: string, mode: Mode, text: string) {
+		const choose = () => {
+			this.#mode = mode;
 			this.#selected = null;
 			this.#drawOwn();
+		};
+		return button(`action ${className}`, choose, text);
+	}
+
+	/** チーに使う牌を選ぶ枠を、開くか閉じるボタン */
+	#chiButton(className: string, isChoosing: boolean, text: string) {
+		const toggle = () => {
+			this.#isChoosingChi = isChoosing;
+			this.#drawActions();
 		};
 		return button(`action ${className}`, toggle, text);
 	}
@@ -305,22 +329,23 @@ export class Board {
 	/** 自分の番に、牌を切る代わりにできること。何もなければ出さない */
 	#turnPrompt(actions: string[]) {
 		const canTsumo = actions.includes('tsumo');
-		const canRiichi = actions.some((a) => a.startsWith('riichi:'));
+		const canRiichi = withPrefix(actions, 'riichi').length > 0;
+		const canRagna = withPrefix(actions, 'ragna').length > 0;
 		const canNuki = actions.includes('nuki');
-		const kans = ['ankan:', 'kakan:'].flatMap((prefix) =>
-			actions.filter((a) => a.startsWith(prefix)).map((a) => ({ action: a, kind: Number(a.slice(prefix.length)) })),
-		);
+		const kans = [...withPrefix(actions, 'ankan'), ...withPrefix(actions, 'kakan')];
 		const words = [canTsumo && 'ツモ', canRiichi && 'リーチ', canNuki && '北抜き', kans.length > 0 && 'カン'];
 		if (!words.some(Boolean)) return false;
 		// 北抜きと槓だけのときは、よくあるので光らせない
 		return promptBox(
 			canTsumo ? 'is-win' : canRiichi ? 'is-glowing' : '',
-			[canRiichi && el('span', 'stick'), promptText(words)],
+			[canRiichi && riichiStick(false), promptText(words)],
 			[
 				canTsumo && this.#actionButton('is-win', 'tsumo', 'ツモ'),
-				canRiichi && this.#riichiButton('is-main', 'リーチ'),
+				canRiichi && this.#modeButton('is-main', 'riichi', 'リーチ'),
+				canRagna && this.#modeButton('is-ragna', 'ragna', 'ラグナ立直'),
 				canNuki && this.#actionButton('', 'nuki', '北を抜く'),
-				...kans.map(({ action, kind }) => this.#actionButton('', action, 'カン', kindTile(kind))),
+				// 槓は、id ではなく牌の種類で届く
+				...kans.map((a) => this.#actionButton('', a, 'カン', ...tilesOf(a).map(kindTile))),
 			],
 		);
 	}
@@ -328,10 +353,12 @@ export class Board {
 	/** リーチする牌を選んでいる間。待ちが変わっても枠やボタンが動かないよう、待ちの欄の大きさは変えない */
 	#riichiPrompt(me: OwnView, riichiTile: number | null) {
 		const waits = riichiTile === null ? null : me.riichiWaits[riichiTile].map(waitTile);
+		const isRagna = this.#mode === 'ragna';
+		const guide = `${isRagna ? 'ラグナ立直' : 'リーチ'}で切る牌を選んでください`;
 		return promptBox(
-			'',
-			[el('div', 'riichi-waits', ...(waits ? [el('span', 'label', '待ち'), ...waits] : ['リーチで切る牌を選んでください']))],
-			[this.#riichiButton('is-pass', 'やめる')],
+			isRagna ? 'is-ragna' : '',
+			[el('div', 'riichi-waits', ...(waits ? [el('span', 'label', '待ち'), ...waits] : [guide]))],
+			[this.#modeButton('is-pass', 'discard', 'やめる')],
 		);
 	}
 
@@ -339,21 +366,45 @@ export class Board {
 	#callPrompt({ target }: OwnView, actions: string[]) {
 		const canRon = actions.includes('ron');
 		const canKan = actions.includes('kan');
-		const pons = actions.filter((a) => a.startsWith('pon:'));
+		const pons = withPrefix(actions, 'pon');
+		const chis = withPrefix(actions, 'chi');
 		const from =
 			target && el('span', '', `${this.#state?.seats[target.seat]?.name ?? ''}さんの`, el('wbr'), CALLED[target.by]);
 		return promptBox(
 			canRon ? 'is-win' : 'is-glowing',
-			[target && tile(target.id), promptText([canRon && 'ロン', pons.length > 0 && 'ポン', canKan && 'カン'], from)],
+			[
+				target && tile(target.id),
+				promptText([canRon && 'ロン', pons.length > 0 && 'ポン', canKan && 'カン', chis.length > 0 && 'チー'], from),
+			],
 			[
 				canRon && this.#actionButton('is-win', 'ron', 'ロン'),
-				// 赤と金のどちらを使うかで選び方が分かれるときは、使う 2 枚を見せる
+				// どの色の 5 を使うかで選び方が分かれるときは、使う 2 枚を見せる
 				...pons.map((a) => {
-					const used = pons.length > 1 ? a.slice('pon:'.length).split(',') : [];
-					return this.#actionButton('is-main', a, 'ポン', ...used.map((id) => tile(Number(id))));
+					const used = pons.length > 1 ? tilesOf(a) : [];
+					return this.#actionButton('is-main', a, 'ポン', ...used.map((id) => tile(id)));
 				}),
 				canKan && this.#actionButton('is-main', 'kan', 'カン'),
+				// 使う牌の選び方がいくつもあるときは、押した後に選ぶ
+				chis.length === 1 && this.#actionButton('is-main', chis[0], 'チー'),
+				chis.length > 1 && this.#chiButton('is-main', true, 'チー'),
 				this.#actionButton('is-pass', 'pass', 'パス'),
+			],
+		);
+	}
+
+	/** チーに使う 2 枚を選んでいる間 */
+	#chiPrompt({ target }: OwnView, chis: string[]) {
+		return promptBox(
+			'',
+			[target && tile(target.id), el('div', 'prompt-text', el('strong', '', 'チーに使う2枚を選んでください'))],
+			[
+				...chis.map((a) => {
+					const used = tilesOf(a);
+					const node = this.#actionButton('is-main is-pair', a, ...used.map((id) => tile(id)));
+					node.setAttribute('aria-label', `${used.map(tileName).join('と')}でチー`);
+					return node;
+				}),
+				this.#chiButton('is-pass', false, '戻る'),
 			],
 		);
 	}
@@ -429,6 +480,14 @@ export class Board {
 	}
 }
 
+/** 'chi:120,124' のような操作から、決まった名前のものだけを取り出す */
+const withPrefix = (actions: string[], name: string) => actions.filter((a) => a.startsWith(`${name}:`));
+/** その操作の、: の後に並んだ番号（牌の id か、槓なら牌の種類） */
+const tilesOf = (action: string) => action.slice(action.indexOf(':') + 1).split(',').map(Number);
+
+/** リーチ棒。ラグナ立直では 1 万点の棒になる */
+const riichiStick = (isRagna: boolean) => el('span', isRagna ? 'stick is-ragna' : 'stick');
+
 /** できることを入れる枠。気づきやすいよう、手牌のすぐ上に出す */
 const promptBox = (className: string, about: Child[], buttons: Child[]) =>
 	el('div', `prompt ${className}`, el('div', 'prompt-about', ...about), el('div', 'prompt-buttons', ...buttons));
@@ -464,12 +523,18 @@ function tileIdAt(target: EventTarget | null) {
 	return node ? Number(node.dataset.id) : null;
 }
 
-const doraKinds = (game: PlayView) => game.indicators.map((id) => doraOf(kindOf(id))).filter((k) => k !== null);
+const doraKinds = (game: PlayView) => game.indicators.map(doraOf).filter((k) => k !== null);
 const doraClass = (id: number, dora: number[]) => (dora.includes(kindOf(id)) ? 'is-dora' : '');
 
 /** 河遊びの並びに入っている牌の位置 */
 function patternCells(events: GameEvent[], place: 'river' | 'dora', seat?: number) {
 	return events.flatMap((e) => (e.type === 'pattern' && e.place === place && (seat === undefined || e.seat === seat) ? e.cells : []));
+}
+
+/** 面子の長さが、牌の幅の何枚分か。横向きの牌は 1 枚と 3 分の 1 */
+function meldLength({ type, tiles }: Meld) {
+	const sideways = { chi: 1, pon: 1, minkan: 1, kakan: 2, ankan: 0 }[type];
+	return tiles.length + sideways / 3;
 }
 
 /** 鳴いた面子と槓。横向きの牌は、左端なら上家から、右端なら下家から鳴いたもの */
@@ -498,17 +563,19 @@ function wordsFor(event: GameEvent, seat: number, game: PlayView): Word[] {
 	if (!('seat' in event) || event.seat !== seat) return [];
 	switch (event.type) {
 		case 'season': {
-			const name = kindName(kindOf(event.id));
+			const name = tileName(event.id);
 			return [{ text: event.chips > 0 ? `${name} +${event.chips}` : name }];
 		}
 		case 'nuki':
 			return [{ text: '北' }];
 		case 'pon':
 			return [{ text: 'ポン' }];
+		case 'chi':
+			return [{ text: 'チー' }];
 		case 'kan':
 			return [{ text: 'カン' }];
 		case 'discard':
-			return event.riichi ? [{ text: 'リーチ', strong: true }] : [];
+			return event.riichi ? [{ text: game.players[seat].ragna ? 'ラグナ立直' : 'リーチ', strong: true }] : [];
 		case 'pattern':
 			return [{ text: `${event.name} +${event.chips}`, strong: true }];
 		default:

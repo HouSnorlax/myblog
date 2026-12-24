@@ -68,7 +68,7 @@ let pending = false;
 function pauseAfter(events: GameEvent[]) {
 	const has = (...types: GameEvent['type'][]) => events.some((e) => types.includes(e.type));
 	if (has('result', 'pattern')) return 1100;
-	if (has('pon', 'kan', 'nuki', 'season')) return 700;
+	if (has('chi', 'pon', 'kan', 'nuki', 'season')) return 700;
 	if (events.some((e) => e.type === 'discard' && e.riichi)) return 800;
 	if (has('discard')) return 380;
 	if (has('draw')) return 220;
@@ -107,13 +107,15 @@ function apply(state: State) {
 	current = state;
 	pending = false;
 	const { game } = state;
+	document.body.dataset.rule = state.rule;
 	let isMyTurn = false;
 
 	if (!game) {
 		show('lobby');
 		lobby.render(state);
 	} else if (game.phase === 'final') {
-		drawFinal(find('final'), game.final, state.seats.map((m) => m?.name ?? ''), () => (find('final').hidden = true));
+		const names = state.seats.map((m) => m?.name ?? '');
+		drawFinal(find('final'), game.final, state.rule, names, () => (find('final').hidden = true));
 		resultPanel.close();
 	} else {
 		show('board');
@@ -270,8 +272,24 @@ for (const dialog of document.querySelectorAll('dialog')) {
 		if (target === dialog || target.closest('[data-close]')) dialog.close();
 	});
 }
+/** ルールの説明を、選んだゲームのものにする */
+function showRules(rule: string | undefined) {
+	for (const tab of document.querySelectorAll<HTMLElement>('[data-rules-tab]')) {
+		tab.setAttribute('aria-pressed', String(tab.dataset.rulesTab === rule));
+	}
+	for (const text of document.querySelectorAll<HTMLElement>('[data-rules-text]')) {
+		text.hidden = text.dataset.rulesText !== rule;
+	}
+	find('rules').scrollTop = 0;
+}
 for (const opener of document.querySelectorAll('[data-open-rules]')) {
-	opener.addEventListener('click', () => find<HTMLDialogElement>('rules').showModal());
+	opener.addEventListener('click', () => {
+		find<HTMLDialogElement>('rules').showModal();
+		showRules(document.body.dataset.rule);
+	});
+}
+for (const tab of document.querySelectorAll<HTMLElement>('[data-rules-tab]')) {
+	tab.addEventListener('click', () => showRules(tab.dataset.rulesTab));
 }
 
 const oneTap = find<HTMLInputElement>('setting-one-tap');

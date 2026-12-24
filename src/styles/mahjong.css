@@ -13,6 +13,8 @@
 	--ink-muted: #5d6b64;
 	--gold: #f3b63a;
 	--red: #c8323b;
+	/* ラグナ立直 */
+	--ragna: #46d69b;
 	--plus: #1f6fc4;
 	--minus: #c8323b;
 	/* 画面の高さの 100 分の 1。対応しているブラウザーでは、スマートフォンのアドレスバーの分を除く */
@@ -37,6 +39,11 @@
 
 html {
 	-webkit-text-size-adjust: 100%;
+}
+
+/* 対局の前の画面では、スクロールバーの場所を空けておく。中身が 1 画面に収まるかどうかが変わっても、横にずれない */
+html:has(body:not([data-screen='board'])) {
+	scrollbar-gutter: stable;
 }
 
 body {
@@ -205,6 +212,11 @@ body[data-screen='lobby'] .screen-lobby {
 	background: var(--gold);
 }
 
+.tag.is-ragna {
+	color: var(--ink);
+	background: var(--ragna);
+}
+
 .tag.is-furiten,
 .tag.is-offline {
 	background: var(--red);
@@ -266,6 +278,71 @@ body[data-screen='lobby'] .screen-lobby {
 .lobby-body {
 	width: 100%;
 	max-width: 42rem;
+}
+
+/* 打つゲームを選ぶ札 */
+.game-choice {
+	margin-bottom: 1.5rem;
+	text-align: center;
+}
+
+.game-choice h2 {
+	margin-bottom: 0.4rem;
+	font-size: 1rem;
+}
+
+.game-choice .waiting {
+	margin-top: 0.4rem;
+}
+
+.game-cards {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 0.75rem;
+}
+
+.game-card {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 0.25rem;
+	padding: 0.8rem 0.6rem;
+	line-height: 1.5;
+	background: var(--felt-light);
+	border: 3px solid transparent;
+	border-radius: 12px;
+}
+
+.game-card strong {
+	font-size: 1.2rem;
+}
+
+.game-note {
+	flex: 1;
+	font-size: 0.8rem;
+	white-space: pre-line;
+	color: var(--muted);
+}
+
+/* 選んでいてもいなくても、文字の大きさと枠の太さは変えない（選び直したときに、下の席が動かないように） */
+.game-mark {
+	min-width: 7em;
+	margin-top: 0.3rem;
+	padding: 0.1rem 0.8rem;
+	font-size: 0.9rem;
+	font-weight: 700;
+	border: 1px solid currentcolor;
+	border-radius: 999px;
+}
+
+.game-card[aria-pressed='true'] {
+	border-color: var(--gold);
+}
+
+.game-card[aria-pressed='true'] .game-mark {
+	color: var(--ink);
+	background: var(--gold);
+	border-color: var(--gold);
 }
 
 .seats {
@@ -339,6 +416,7 @@ body[data-screen='lobby'] .screen-lobby {
 .waiting {
 	font-size: 0.9rem;
 	color: var(--muted);
+	text-wrap: balance;
 }
 
 .lobby-actions .waiting {
@@ -353,6 +431,10 @@ body[data-screen='lobby'] .screen-lobby {
 .history h2 {
 	margin-bottom: 0.5rem;
 	font-size: 1.1rem;
+}
+
+.history + .history {
+	margin-top: 2.5rem;
 }
 
 .history .is-plus {
@@ -484,12 +566,14 @@ body[data-screen='lobby'] .screen-lobby {
 	--room-w: calc(100vw - var(--pad-left) - var(--pad-right));
 	--room-h: calc(100 * var(--vh) - var(--gap) - var(--pad-bottom));
 	/* 割る数は、下の列と段に必要な幅と高さが、河の牌の何枚分かの合計 */
-	--tile: min((var(--room-w) - 50px) / 21.1, (var(--room-h) - 26px) / 14, 78px);
+	--tile: min((var(--room-w) - 58px) / 23.3, (var(--room-h) - 26px) / 14, 78px);
 	--hand-tile: min((var(--room-w) - 42px) / 14.3, var(--tile) * 1.57, 110px);
 	--board-tile: var(--tile);
 	/* 相手の伏せた手牌と、鳴いた牌などの幅 */
 	--closed: calc(var(--board-tile) * 0.5);
 	--open: calc(var(--board-tile) * 0.74);
+	/* 相手の手牌や鳴いた牌を並べる長さ */
+	--rack: calc(14.2 * var(--closed) + 14px);
 	/* 河の 1 段（6 枚）の長さと、4 段分の奥行き。中央の表示の一辺は 1 段の長さと同じ */
 	--span: calc(6 * var(--board-tile) + 10px);
 	--pond: calc(5.8 * var(--board-tile));
@@ -630,6 +714,11 @@ body[data-screen='board'] {
 	white-space: nowrap;
 }
 
+/* ラグナ麻雀は 45,000 点持ちなので、10 万点を超えることがある */
+body[data-rule='ragna'] .points {
+	min-width: 6.6ch;
+}
+
 /* 番が来ている人の側の辺を光らせる */
 .score::before {
 	position: absolute;
@@ -667,6 +756,11 @@ body[data-screen='board'] {
 	background: radial-gradient(circle, var(--red) 0.15em, transparent 0.19em) #fff;
 	border-radius: 0.2em;
 	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+
+/* ラグナ立直の 1 万点棒 */
+.stick.is-ragna {
+	background: radial-gradient(circle, #fff 0.12em, transparent 0.16em) center / 0.85em 0.85em #12966a;
 }
 
 .score .stick {
@@ -912,11 +1006,19 @@ body[data-screen='board'] {
 	transform: translateY(calc(var(--w) * 0.1667)) rotate(90deg);
 }
 
+/* 相手が 3 回以上鳴いたら、1 列に入る大きさまで縮める（段を増やすと、河や中央の表示に重なる）。
+   --melds は面子の数、--length はその長さが牌の幅の何枚分か（board.ts が入れる） */
+.rack .melds {
+	--tile: min(var(--open), (var(--rack) + 8px - 11px * var(--melds, 1)) / var(--length, 1));
+	flex-wrap: nowrap;
+	height: calc(var(--open) * 1.42);
+}
+
 @media (orientation: landscape) {
 	.rack {
 		position: absolute;
 		top: var(--plate);
-		width: calc(14.2 * var(--closed) + 14px);
+		width: var(--rack);
 	}
 
 	.side-left .rack {
@@ -943,6 +1045,15 @@ body[data-screen='board'] {
 	.side-right .is-sideways {
 		--sx: 0;
 		--sy: 1;
+	}
+}
+
+/* 横に長い画面では、段を増やしても河に届かないので縮めない */
+@media (orientation: landscape) and (min-aspect-ratio: 11/6) and (min-height: 481px), (min-aspect-ratio: 2/1) {
+	.rack .melds {
+		--tile: var(--open);
+		flex-wrap: wrap-reverse;
+		height: auto;
 	}
 }
 
@@ -1150,9 +1261,20 @@ body[data-screen='board'] {
 	border-color: #ff8a8f;
 }
 
+.actions .action.is-ragna {
+	color: var(--ink);
+	background: var(--ragna);
+	border-color: var(--ragna);
+}
+
 .actions .action.is-pass {
 	color: var(--text);
 	border-color: currentColor;
+}
+
+/* チーに使う 2 枚。選び方は最も多くて 7 通りある */
+.actions .action.is-pair {
+	padding: 0.2rem 0.55rem;
 }
 
 /* 切る代わりにできること（リーチ・ツモ・鳴き・ロンなど）を出す枠 */
@@ -1176,6 +1298,10 @@ body[data-screen='board'] {
 
 .prompt.is-win {
 	--glow: 255, 104, 110;
+}
+
+.prompt.is-ragna {
+	--glow: 70, 214, 155;
 }
 
 /* 出たときに 3 回光る。酔わないよう、大きさや位置は変えずに明るさだけを変える */
@@ -1243,7 +1369,7 @@ body[data-screen='board'] {
 	width: calc(9 * (var(--tile) + 7px) + 2rem);
 	height: 54px;
 	font-weight: 700;
-	color: var(--gold);
+	color: rgb(var(--glow));
 }
 
 .riichi-waits .wait {
@@ -1282,6 +1408,10 @@ body[data-screen='board'] {
 	outline: 3px solid var(--gold);
 }
 
+.hand.is-ragna .hand-tile.is-usable .tile {
+	outline-color: var(--ragna);
+}
+
 .hand-tile.is-selected .tile {
 	outline: 3px solid var(--gold);
 	transform: translateY(calc(var(--lift, 14px) * -1));
@@ -1309,6 +1439,7 @@ body[data-screen='board'] {
 			78px
 		);
 		--plate: 1.6rem;
+		--rack: calc(var(--pond) + var(--span) / 2 + var(--gap) - 4px);
 		--own-pond: var(--pond);
 		grid-template:
 			'sides sides sides' calc(var(--plate) + 12px + 2.76 * var(--board-tile))
@@ -1320,7 +1451,7 @@ body[data-screen='board'] {
 
 	.side {
 		grid-area: sides;
-		width: calc(50% - 4px);
+		width: var(--rack);
 	}
 
 	.side-right {
@@ -1341,7 +1472,7 @@ body[data-screen='board'] {
 	}
 
 	.rack .melds {
-		flex-wrap: wrap;
+		align-items: flex-start;
 	}
 
 	.waits {
@@ -1560,7 +1691,7 @@ body[data-screen='board'] {
 
 @media (max-height: 480px) and (orientation: landscape) {
 	.board {
-		--tile: min((var(--room-w) - 50px) / 21.1, (var(--room-h) - 18px) / 13.05);
+		--tile: min((var(--room-w) - 58px) / 23.3, (var(--room-h) - 18px) / 13.05);
 		--hand-tile: min((var(--room-w) - 42px) / 14.3, var(--tile) * 1.95);
 		--closed: calc(var(--board-tile) * 0.45);
 		--plate: 2.4rem;
@@ -1617,10 +1748,22 @@ body[data-screen='board'] {
 		--tile: 22px;
 	}
 
+	/* リーチとラグナ立直を並べるときは、リーチ棒の絵を省いて枠を短くする */
+	.prompt:has(.action.is-ragna) .stick {
+		display: none;
+	}
+
 	.actions .action {
 		min-height: 38px;
 		padding: 0.2rem 1rem;
 		font-size: 1rem;
+	}
+}
+
+/* ラグナ麻雀の点数は 6 桁分の幅を取るので、小さい画面では文字を小さくして、左右の枠が触れないようにする */
+@media (max-width: 360px) and (orientation: portrait), (max-height: 320px) and (orientation: landscape) {
+	body[data-rule='ragna'] .points {
+		font-size: 1em;
 	}
 }
 
@@ -1630,8 +1773,20 @@ body[data-screen='board'] {
 		gap: 0.15em;
 	}
 
-	.points {
+	.wind {
+		width: 1.2em;
+	}
+
+	.points,
+	body[data-rule='ragna'] .points {
+		min-width: 5.6ch;
 		font-size: 1em;
+	}
+
+	/* 6 桁か、マイナスで 5 桁の点数は、5 桁と同じ幅に収める */
+	.score .points.is-long {
+		min-width: 6.8ch;
+		font-size: 0.82em;
 	}
 }
 
@@ -1644,6 +1799,19 @@ body[data-screen='board'] {
 	.toggle,
 	.menu-button {
 		padding: 0.2rem 0.35rem;
+	}
+}
+
+/* 自分の祝儀が、4 段目のできた河に重ならないようにする */
+@media (max-width: 600px) and (max-height: 300px) and (orientation: landscape) {
+	.bar {
+		gap: 2px;
+	}
+
+	.toggle,
+	.menu-button {
+		padding: 0.2rem;
+		font-size: 0.65rem;
 	}
 }
 
@@ -1877,6 +2045,14 @@ body[data-screen='board'] {
 	margin: 0;
 }
 
+/* 祝儀の全体を倍にしたもの */
+.win-double {
+	flex: 0 0 100%;
+	font-weight: 700;
+	text-align: right;
+	color: #0b7a50;
+}
+
 .win-chip-total {
 	margin-left: auto;
 	font-size: 1.1rem;
@@ -2058,6 +2234,18 @@ body[data-screen='board'] {
 	color: var(--ink-muted);
 }
 
+/* ラグナ麻雀は項目の名前が長い。かっこの前でだけ折り返す */
+.final-table.is-ragna tr > * {
+	padding-inline: 0.4rem;
+}
+
+.final-table.is-ragna tr > :first-child {
+	width: 8rem;
+	padding-left: 0.2rem;
+	font-size: 0.8rem;
+	word-break: keep-all;
+}
+
 /* 1 着の列 */
 .final-table tr > :nth-child(2) {
 	background: rgba(243, 182, 58, 0.2);
@@ -2145,6 +2333,28 @@ body[data-screen='board'] {
 
 	.final-total td {
 		font-size: 1.15rem;
+	}
+
+	.final-table.is-ragna tr > * {
+		padding-inline: 0.3rem;
+	}
+
+	.final-table.is-ragna tr > :first-child {
+		width: 4.8rem;
+		padding-left: 0.2rem;
+		font-size: 0.72rem;
+	}
+
+	.final-table.is-ragna .final-total td {
+		font-size: 1.05rem;
+	}
+}
+
+@media (max-width: 340px) {
+	.final-table.is-ragna tr > td,
+	.final-table.is-ragna .final-total > td {
+		padding-inline: 0.15rem;
+		font-size: 0.85rem;
 	}
 }
 
@@ -2329,6 +2539,34 @@ body[data-screen='board'] {
 	line-height: 1.75;
 }
 
+/* どちらのゲームのルールを見るか。下へ読み進めても、上の端に残す */
+.rules-tabs {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	display: flex;
+	gap: 0.5rem;
+	margin: -1.25rem -1.25rem 0.75rem;
+	padding: 0.75rem 1.25rem;
+	background: var(--paper);
+	border-bottom: 1px solid #d8d1bb;
+}
+
+.rules-tabs button {
+	flex: 1;
+	min-height: 44px;
+	font-weight: 700;
+	color: var(--ink-muted);
+	background: #f0ead6;
+	border: none;
+	border-radius: 8px;
+}
+
+.rules-tabs button[aria-pressed='true'] {
+	color: var(--ink);
+	background: var(--gold);
+}
+
 .rules h2 {
 	font-size: 1.3rem;
 }
@@ -2342,6 +2580,27 @@ body[data-screen='board'] {
 .rules ul {
 	margin: 0.3rem 0;
 	padding-left: 1.3rem;
+}
+
+/* 特殊牌の絵と効果 */
+.rules .tile-effects {
+	--tile: 34px;
+	margin: 0.6rem 0;
+	padding: 0;
+	list-style: none;
+}
+
+.tile-effects li {
+	display: flex;
+	align-items: center;
+	gap: 0.9rem;
+	padding: 0.55rem 0;
+	line-height: 1.6;
+	border-top: 1px solid #d8d1bb;
+}
+
+.tile-effects b {
+	display: block;
 }
 
 .rules dl {

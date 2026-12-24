@@ -88,7 +88,7 @@ async function joinBot(name) {
 		if (turn !== latest) return;
 		if (!state.game) {
 			if (state.seat === null) send({ type: 'join' });
-			else if (!state.seats[state.seat].ready) send({ type: 'ready', value: true });
+			else if (!state.seats[state.seat].ready) send({ type: 'ready', value: true, rule: state.rule });
 		} else if (state.aborting && !state.aborting.agreed.includes(state.seat)) {
 			send({ type: 'abort', value: true });
 		} else if (state.game.me?.actions.length > 0) {
@@ -108,7 +108,11 @@ function choose({ actions, tiles, drawn, riichiWaits }) {
 
 	const left = (id) => riichiWaits[id].reduce((sum, wait) => sum + wait.left, 0);
 	const riichi = bestTile('riichi:', left);
-	if (riichi !== undefined && left(riichi) > 0) return `riichi:${riichi}`;
+	if (riichi !== undefined && left(riichi) > 0) {
+		// ラグナ立直は、待ちが多く残っているときだけ
+		const ragna = `ragna:${riichi}`;
+		return left(riichi) >= 5 && actions.includes(ragna) ? ragna : `riichi:${riichi}`;
+	}
 	const held = [...tiles, drawn].filter((id) => id !== null);
 	return `discard:${bestTile('discard:', (id) => -connection(id, held))}`;
 }
@@ -161,6 +165,7 @@ console.log(`
   パスワード  ${PASSWORD}
 
 ${countText === '0' ? '3 人分の席に着いて「準備する」を押すと始まります。' : '名前とパスワードを入れて入室し、「席に着く」→「準備する」で始まります。'}
+五等サンマかラグナ麻雀かは、「準備する」を押す前に部屋の中で選べます。
 終わるときは、ここで Ctrl+C を押してください。`);
 
 child.on('exit', () => {

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { act, legalActions, remainingOf } from '../game.js';
+import { act, legalActions } from '../game.js';
 import { NORTH, SPRING, SUMMER, kindOf } from '../tiles.js';
 import { viewFor } from '../view.js';
-import { discardOf, newGame, play, run, scripted, tiles } from './helpers.js';
+import { remainingOf } from '../wall.js';
+import { confirmAll, discardOf, newGame, play, run, scripted, skipFirstTurn, tiles, tsumogiri } from './helpers.js';
 
 // 鳴くこともアガることもできない手
 const IDLE1 = '19m47p258s123567z';
@@ -18,21 +19,6 @@ const PLAIN = { 6: '3z3z', 7: '2z2z' };
 const kind = (mark) => kindOf(tiles(mark)[0]);
 const names = (actions) => [...new Set(actions.map((a) => a.split(':')[0]))];
 const chipsOf = (win) => Object.fromEntries(win.chips);
-
-/** ツモった牌をそのまま切り、鳴ける人がいれば見送らせる */
-function tsumogiri(game, seat) {
-	play(game, seat, `discard:${game.hand.players[seat].drawn}`);
-	for (const other of [0, 1, 2]) if (legalActions(game, other).includes('pass')) play(game, other, 'pass');
-}
-
-/** 地和や人和にならないよう、1 枚切ったことにする */
-function skipFirstTurn(game, ...seats) {
-	for (const seat of seats) game.hand.players[seat].discards.push({ id: tiles('9p')[0], called: false });
-}
-
-function confirmAll(game) {
-	for (const seat of [0, 1, 2]) if (!game.final) play(game, seat, 'ok');
-}
 
 /** 山を使い切ったことにして流局させる */
 function exhaust(game) {

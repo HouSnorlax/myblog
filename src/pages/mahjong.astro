@@ -1,12 +1,14 @@
 ---
-// 友人どうしで打つ麻雀（五等サンマ）の部屋。パスワードを知っている人だけが入れる。
+// 友人どうしで打つ三人麻雀（五等サンマとラグナ麻雀）の部屋。パスワードを知っている人だけが入れる。
 // ブログのどこからもリンクせず、検索結果とサイトマップにも載せない（astro.config.mjs の sitemap の filter）。
 // 対局の進行と判定はサーバー（worker/mahjong/）が行い、ここは表示と操作だけを受け持つ
-import MahjongRules from '../components/MahjongRules.astro';
-import { NAME_MAX, PASSWORD_MAX } from '../../worker/mahjong/limits.js';
+import GotouRules from '../components/mahjong/GotouRules.astro';
+import Guide from '../components/mahjong/Guide.astro';
+import RagnaRules from '../components/mahjong/RagnaRules.astro';
+import { GAMES, NAME_MAX, PASSWORD_MAX } from '../../worker/mahjong/limits.js';
 import '../styles/mahjong.css';
 
-const title = '五等サンマの部屋';
+const title = '三人麻雀の部屋';
 // iOS 15 以前の Safari は、'self' だけでは WebSocket をつながせない
 if (Astro.site) Astro.csp?.insertDirective(`connect-src wss://${Astro.site.host}`);
 ---
@@ -24,7 +26,7 @@ if (Astro.site) Astro.csp?.insertDirective(`connect-src wss://${Astro.site.host}
 		<meta property="og:title" content={title} />
 		<meta property="og:description" content="友人どうしで打つための部屋です。" />
 	</head>
-	<body data-screen="loading">
+	<body data-screen="loading" data-rule="gotou">
 		<main class="screen screen-loading">
 			<p>読み込んでいます…</p>
 			<noscript><p>この部屋を使うには JavaScript が必要です。</p></noscript>
@@ -97,7 +99,18 @@ if (Astro.site) Astro.csp?.insertDirective(`connect-src wss://${Astro.site.host}
 
 		<dialog class="sheet" id="rules" aria-label="ルール">
 			<div class="card rules">
-				<MahjongRules />
+				<div class="rules-tabs">
+					{
+						Object.entries(GAMES).map(([rule, name]) => (
+							<button type="button" data-rules-tab={rule} aria-pressed="false">
+								{name}
+							</button>
+						))
+					}
+				</div>
+				<div data-rules-text="gotou"><GotouRules /></div>
+				<div data-rules-text="ragna" hidden><RagnaRules /></div>
+				<Guide />
 				<div class="rules-close"><button class="action is-main" type="button" data-close>閉じる</button></div>
 			</div>
 		</dialog>

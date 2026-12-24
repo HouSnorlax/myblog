@@ -2,9 +2,10 @@
 // 通信と保存は worker/mahjong/room.js の仕事で、ここは状態（table）を書き換えるだけ
 
 import { SEATS, act, advance, createGame, legalActions } from './game.js';
-import { SEAT_KEEP_MINUTES } from './limits.js';
+import { GAMES, SEAT_KEEP_MINUTES } from './limits.js';
 import { viewFor } from './view.js';
 
+/** 残しておく成績の数（ゲームごと） */
 const HISTORY_LIMIT = 50;
 /** 対局中に接続が切れてからこの時間がたったら、戻らない人とみなして、中止できることを画面で知らせる */
 const AWAY_MS = 60 * 1000;
@@ -30,6 +31,8 @@ export function createTable() {
 		/** @type {(Member | null)[]} 参加する人。対局が始まると席の順（0 が起家）になる */
 		seats: [null, null, null],
 		ready: [false, false, false],
+		/** 次に打つゲーム */
+		rule: 'gotou',
 		game: null,
 		/** 中止を提案した席と、賛成した席 */
 		aborting: null,
@@ -37,6 +40,9 @@ export function createTable() {
 		history: [],
 	};
 }
+
+/** 選んでいるゲーム（対局中はそのゲーム）。名前を保存していない卓・対局・成績は、五等サンマのもの */
+const ruleNameOf = ({ rule }) => rule ?? 'gotou';
 
 export const seatOf = (table, memberId) => {
 	const seat = table.seats.findIndex((member) => member?.id === memberId);
@@ -124,9 +130,24 @@ export function handle(table, member, message, context) {
 			vacate(table, target);
 			return changed();
 		}
+		// 知らないうちに違うゲームが始まらないよう、変えたら全員に準備し直してもらう
+		case 'rule': {
+			if (table.game) return '対局中です';
+			const { rule } = message;
+			if (typeof rule !== 'string' || !Object.hasOwn(GAMES, rule)) return 'そのゲームはありません';
+			if (rule === ruleNameOf(table)) return null;
+			table.rule = rule;
+			table.ready = [false, false, false];
+			return changed();
+		}
 		case 'ready': {
 			if (table.game) return '対局中です';
 			if (seat === null) return '先に席に着いてください';
+			const name = ruleNameOf(table);
+			// 準備を押すのと同時に、ほかの人がゲームを変えたとき。ゲームを選べなかった頃の画面を開いたままの人も、ここで分かる
+			if (message.value === true && (message.rule ?? 'gotou') !== name) {
+				return `打つゲームは${GAMES[name]}です。画面と違うときは、ページを読み込み直してください`;
+			}
 			table.ready[seat] = message.value === true;
 			if (table.ready.every(Boolean) && table.seats.every((m) => m && isOnline(m.id))) start(table, random);
 			changed();
@@ -171,9 +192,11 @@ export function handle(table, member, message, context) {
 			if (playing.every((s) => table.aborting.agreed.includes(s))) finish(table, isOnline);
 			return changed();
 		}
+		// ゲームの名前があれば、そのゲームの成績だけを消す
 		case 'clear': {
 			if (table.game) return '対局中です';
-			table.history = [];
+			const { rule } = message;
+			table.history = rule === undefined ? [] : table.history.filter((entry) => ruleNameOf(entry) !== rule);
 			return changed();
 		}
 		default:
@@ -205,7 +228,7 @@ function start(table, random) {
 	}
 	table.seats = members;
 	table.aborting = null;
-	table.game = createGame(random);
+	table.game = createGame(random, ruleNameOf(table));
 }
 
 /** 人の操作を待つところまで進める。対局が終わったら成績を残して部屋に戻る */
@@ -213,15 +236,19 @@ function runAhead(table, { now, isOnline }, changed) {
 	while (advance(table.game)) changed();
 	const { final } = table.game;
 	if (!final) return;
+	const rule = ruleNameOf(table.game);
 	table.history.push({
 		at: now,
+		rule,
 		names: table.seats.map((m) => m.name),
 		order: final.order,
 		points: final.points,
 		scores: final.scores,
 		chips: final.chips,
 	});
-	table.history = table.history.slice(-HISTORY_LIMIT);
+	const same = table.history.filter((entry) => ruleNameOf(entry) === rule);
+	const dropped = new Set(same.slice(0, -HISTORY_LIMIT));
+	table.history = table.history.filter((entry) => !dropped.has(entry));
 	finish(table, isOnline);
 	changed();
 }
@@ -251,8 +278,9 @@ export function tableView(table, member, isOnline) {
 			m ? { name: m.name, online: isOnline(m.id), away: Boolean(m.away), ready: table.ready[i] } : null,
 		),
 		aborting: table.aborting,
+		rule: ruleNameOf(table.game ?? table),
 		game: table.game ? viewFor(table.game, seat) : null,
 		events: table.game?.events ?? [],
-		history: table.game ? [] : table.history,
+		history: table.game ? [] : table.history.map((entry) => ({ ...entry, rule: ruleNameOf(entry) })),
 	};
 }

@@ -1,22 +1,36 @@
-// 対局が始まる前の部屋。席・準備・これまでの成績
+// 対局が始まる前の部屋。打つゲーム・席・準備・これまでの成績
+import { GAMES } from '../../../worker/mahjong/limits.js';
 import { button, el, plain, redraw, signClass, signed } from './dom';
-import type { HistoryEntry, State } from './types';
+import type { HistoryEntry, RuleName, State } from './types';
+
+const RULES = Object.keys(GAMES) as RuleName[];
+const GAME_NOTES: Record<RuleName, string> = {
+	gotou: '35,000点持ち\n季節牌・河遊び',
+	ragna: '45,000点持ち\nチー・ラグナ立直',
+};
 
 const dateFormat = new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 export class Lobby {
+	#games = el('section', 'game-choice');
 	#seats = el('ul', 'seats');
 	#actions = el('div', 'lobby-actions');
-	#history = el('section', 'history');
+	#histories = el('div');
 	#send: (message: object) => void;
 
 	constructor(root: HTMLElement, send: (message: object) => void) {
 		this.#send = send;
-		root.append(this.#seats, this.#actions, this.#history);
+		root.append(this.#games, this.#seats, this.#actions, this.#histories);
 	}
 
 	render(state: State) {
-		const { seat, seats, history } = state;
+		const { rule, seat, seats, history } = state;
+		redraw(this.#games, rule, () => [
+			el('h2', '', '打つゲーム'),
+			el('div', 'game-cards', ...RULES.map((name) => this.#gameCard(name, name === rule))),
+			el('p', 'waiting', '誰でも選べます。変えると、全員の準備が取り消されます'),
+		]);
+
 		redraw(this.#seats, [seats, seat], () =>
 			seats.map((member, i) => {
 				if (!member) return el('li', 'seat is-empty', el('span', 'seat-name', '空席'));
@@ -38,7 +52,7 @@ export class Lobby {
 		const canJoin = seats.some((m) => !m?.online);
 		const full = canJoin ? '切断中の人の席に着けます' : '満席です。始まると観戦できます';
 		const guide = seats.includes(null) ? '空いている席があります' : full;
-		redraw(this.#actions, seat === null ? guide : [seat, ready], () => {
+		redraw(this.#actions, seat === null ? guide : [seat, ready, rule], () => {
 			if (seat === null) {
 				return [
 					canJoin && button('action is-main', () => this.#send({ type: 'join' }), '席に着く'),
@@ -48,7 +62,7 @@ export class Lobby {
 			return [
 				button(
 					ready ? 'action is-pass' : 'action is-main',
-					() => this.#send({ type: 'ready', value: !ready }),
+					() => this.#send({ type: 'ready', value: !ready, rule }),
 					ready ? '準備を取り消す' : '準備する',
 				),
 				button('action is-pass', () => this.#send({ type: 'leave' }), '席を立つ'),
@@ -56,21 +70,25 @@ export class Lobby {
 			];
 		});
 
-		redraw(this.#history, history, () => {
-			if (history.length === 0) return [];
-			return [
-				el('h2', '', 'これまでの成績'),
-				totalsTable(history),
-				el('ol', 'games', ...[...history].reverse().map(gameLine)),
-				button(
-					'small-button',
-					() => {
-						if (window.confirm('これまでの成績をすべて消しますか？元には戻せません。')) this.#send({ type: 'clear' });
-					},
-					'成績を消す',
-				),
-			];
-		});
+		// 選んでいるゲームの成績を先に出す
+		redraw(this.#histories, [history, rule], () =>
+			[rule, ...RULES.filter((name) => name !== rule)].map((name) => {
+				const games = history.filter((entry) => entry.rule === name);
+				return games.length > 0 && this.#historyOf(name, games);
+			}),
+		);
+	}
+
+	#gameCard(rule: RuleName, isChosen: boolean) {
+		const node = button(
+			'game-card',
+			() => this.#send({ type: 'rule', rule }),
+			el('strong', '', GAMES[rule]),
+			el('span', 'game-note', GAME_NOTES[rule]),
+			el('span', 'game-mark', isChosen ? '✓ 選択中' : 'これにする'),
+		);
+		node.setAttribute('aria-pressed', String(isChosen));
+		return node;
 	}
 
 	/** 切断中の人を席から外す。戻ってくればまた座れるので、確かめずに外す */
@@ -79,10 +97,24 @@ export class Lobby {
 		node.setAttribute('aria-label', `${name}さんを席から外す`);
 		return node;
 	}
+
+	#historyOf(rule: RuleName, games: HistoryEntry[]) {
+		const clear = () => {
+			if (window.confirm(`${GAMES[rule]}の成績をすべて消しますか？元には戻せません。`)) this.#send({ type: 'clear', rule });
+		};
+		return el(
+			'section',
+			'history',
+			el('h2', '', `これまでの成績（${GAMES[rule]}）`),
+			totalsTable(games, rule === 'ragna' ? 'pt' : '得点'),
+			el('ol', 'games', ...[...games].reverse().map(gameLine)),
+			button('small-button', clear, '成績を消す'),
+		);
+	}
 }
 
 /** 名前ごとの合計。得点の高い順に並べる */
-function totalsTable(history: HistoryEntry[]) {
+function totalsTable(history: HistoryEntry[], scoreLabel: string) {
 	const totals = new Map<string, { places: number[]; score: number; chips: number }>();
 	for (const game of history) {
 		game.order.forEach((seat, place) => {
@@ -98,7 +130,7 @@ function totalsTable(history: HistoryEntry[]) {
 	return el(
 		'table',
 		'totals',
-		el('thead', '', el('tr', '', ...['', '1着', '2着', '3着', '得点', '祝儀'].map((text) => el('th', '', text)))),
+		el('thead', '', el('tr', '', ...['', '1着', '2着', '3着', scoreLabel, '祝儀'].map((text) => el('th', '', text)))),
 		el(
 			'tbody',
 			'',

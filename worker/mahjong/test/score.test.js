@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { gotou } from '../gotou.js';
 import { countKinds, waitsOf } from '../hand.js';
 import { findPatterns } from '../river.js';
 import { ronPoints, tsumoPoints } from '../score.js';
@@ -8,7 +9,7 @@ import { scoreOf, tiles } from './helpers.js';
 
 /** その役の翻数。付いていなければ undefined */
 const hanOf = (score, name) => score.yaku.find(([n]) => n === name)?.[1];
-const waits = (text) => waitsOf(countKinds(tiles(text)), []).map(kindName);
+const waits = (text) => waitsOf(countKinds(tiles(text)), [], gotou.shapes).map(kindName);
 
 test('チャンタは4翻、純チャンは8翻で、鳴くと半分', () => {
 	assert.equal(hanOf(scoreOf('123p789p123s11z99s', '9s'), '混全帯么九'), 4);
@@ -20,7 +21,7 @@ test('チャンタは4翻、純チャンは8翻で、鳴くと半分', () => {
 });
 
 test('槓は1つにつき1翻増えるが、それだけではアガれない', () => {
-	assert.equal(hanOf(scoreOf('234p234s678s5p', '5p', { melds: ['ankan 2s'], tsumo: true }), '槓'), 1);
+	assert.equal(hanOf(scoreOf('234p678p678s5p', '5p', { melds: ['ankan 2s'], tsumo: true }), '槓'), 1);
 	assert.equal(scoreOf('123p234s678s5p', '5p', { melds: ['minkan 3z'] }), null);
 	assert.equal(scoreOf('123p234s678s5p', '5p', { melds: ['pon 9p'], dora: 5, nuki: 3 }), null, 'ドラだけでもアガれない');
 });
@@ -58,7 +59,7 @@ test('リーのみは、リーチだけでロンしたときの純正役満', ()
 		{ ippatsu: true },
 		{ tsumo: true },
 		{ riichi: 2 },
-		{ seasons: '3f' },
+		{ pulled: '3f' },
 	]) {
 		assert.deepEqual(riichi(extra).yakuman, [], JSON.stringify(extra));
 	}
@@ -67,7 +68,7 @@ test('リーのみは、リーチだけでロンしたときの純正役満', ()
 });
 
 test('赤5と金5はドラ1つ分で、秋なら2つ分', () => {
-	const score = (seasons) => scoreOf('rrgp234s678s8866p', '8p', { riichi: 1, seasons });
+	const score = (pulled) => scoreOf('rrgp234s678s8866p', '8p', { riichi: 1, pulled });
 	assert.deepEqual([hanOf(score(''), '赤5'), hanOf(score(''), '金5'), hanOf(score(''), '秋')], [2, 1, undefined]);
 	assert.equal(hanOf(score('3f'), '秋'), 3);
 	assert.equal(score('3f').han, score('').han + 3);
@@ -80,15 +81,15 @@ test('北は1枚でドラ1つ分、4枚そろうと8つ分', () => {
 
 test('夏は1つ上の段に上げる', () => {
 	// リーチ・ツモ・断么九で 3 翻
-	const rank = (dora, seasons = '') => {
-		const score = scoreOf('234p678p234s22p88s', '2p', { riichi: 1, tsumo: true, dora, seasons });
+	const rank = (dora, pulled = '') => {
+		const score = scoreOf('234p678p234s22p88s', '2p', { riichi: 1, tsumo: true, dora, pulled });
 		return [score.rankName, score.chips];
 	};
 	assert.deepEqual([rank(0), rank(0, '2f')], [['3翻', 0], ['満貫', 0]]);
 	assert.deepEqual([rank(5), rank(5, '2f')], [['倍満', 0], ['三倍満', 3]]);
 	assert.deepEqual([rank(8), rank(8, '2f')], [['三倍満', 3], ['数え役満', 5]]);
 	assert.deepEqual([rank(10), rank(10, '2f')], [['数え役満', 5], ['5倍満', 8]]);
-	const yakuman = scoreOf('19m19p19s1234567z', '1z', { seasons: '2f' });
+	const yakuman = scoreOf('19m19p19s1234567z', '1z', { pulled: '2f' });
 	assert.deepEqual([yakuman.rank, yakuman.chips], [8, 15]);
 });
 

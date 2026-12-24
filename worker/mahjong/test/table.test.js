@@ -19,7 +19,7 @@ function room() {
 	const send = (id, message) => handle(table, { id, name: id.toUpperCase() }, message, context);
 	const startGame = () => {
 		for (const id of ['a', 'b', 'c']) send(id, { type: 'join' });
-		for (const id of ['a', 'b', 'c']) send(id, { type: 'ready', value: true });
+		for (const id of ['a', 'b', 'c']) send(id, { type: 'ready', value: true, rule: table.rule });
 		return table;
 	};
 	/** 接続の状態を卓に反映する。now は経過した時間 */
@@ -216,4 +216,66 @@ test('対局が終わると成績を残し、部屋に戻る。1段階ずつ画�
 	assert.deepEqual([...new Set(sent)], sent, '同じ番号の状態を 2 回送らない');
 	assert.equal(send('a', { type: 'clear' }), null);
 	assert.deepEqual(table.history, []);
+});
+
+test('打つゲームは誰でも選べて、変えると全員が準備し直す。対局中は変えられない', () => {
+	const { table, online, send, startGame, view } = room();
+	assert.equal(view('a').rule, 'gotou');
+	for (const id of ['a', 'b', 'c']) send(id, { type: 'join' });
+	for (const id of ['a', 'b']) send(id, { type: 'ready', value: true });
+	assert.equal(send('a', { type: 'rule', rule: 'gotou' }), null);
+	assert.deepEqual(table.ready, [true, true, false], '同じゲームなら何も変わらない');
+	for (const rule of [undefined, null, 1, '', 'toString', '__proto__', ['ragna']]) {
+		assert.equal(send('a', { type: 'rule', rule }), 'そのゲームはありません');
+	}
+	assert.equal(send('d', { type: 'rule', rule: 'ragna' }), null);
+	assert.deepEqual([table.ready, view('b').rule], [[false, false, false], 'ragna']);
+
+	// 変わったことに気づかずに押した準備と、ゲームを選べなかった頃の画面からの準備は断る
+	for (const rule of ['gotou', undefined]) {
+		assert.match(send('a', { type: 'ready', value: true, rule }), /^打つゲームはラグナ麻雀です/);
+	}
+	assert.deepEqual(table.ready, [false, false, false]);
+
+	startGame();
+	assert.deepEqual([table.game.rule, table.game.points], ['ragna', [45000, 45000, 45000]]);
+	assert.equal(send('a', { type: 'rule', rule: 'gotou' }), '対局中です');
+	online.clear();
+	send('d', { type: 'abort', value: true });
+	assert.equal(view('d').rule, 'ragna', '次も同じゲームになる');
+});
+
+test('成績はゲームごとに50件まで残し、消すのもゲームごと', () => {
+	const { table, send, startGame, view } = room();
+	const entry = { at: 1, names: ['あ', 'い', 'う'], order: [0, 1, 2], points: [1, 2, 3], scores: [1, 0, -1], chips: [0, 0, 0] };
+	table.history = [...Array.from({ length: 50 }, (_, at) => ({ ...entry, at })), { ...entry, rule: 'ragna' }];
+	const count = (rule) => view('a').history.filter((h) => h.rule === rule).length;
+	assert.deepEqual([count('gotou'), count('ragna')], [50, 1], 'ゲームの名前がない成績は、五等サンマのもの');
+
+	send('a', { type: 'rule', rule: 'ragna' });
+	startGame();
+	playUntil(table, send, () => table.game === null);
+	assert.deepEqual([count('gotou'), count('ragna')], [50, 2]);
+	assert.equal(table.history.at(-1).scores.reduce((a, b) => a + b, 0), 0);
+
+	send('a', { type: 'rule', rule: 'gotou' });
+	startGame();
+	playUntil(table, send, () => table.game === null);
+	assert.deepEqual([count('gotou'), count('ragna'), view('a').history[0].at], [50, 2, 1], '一番古いものから消える');
+
+	assert.equal(send('a', { type: 'clear', rule: 'ragna' }), null);
+	assert.deepEqual([count('gotou'), count('ragna')], [50, 0]);
+});
+
+test('ゲームを選べるようになる前に保存した卓も、五等サンマとして続けられる', () => {
+	const { table, send, startGame, view } = room();
+	startGame();
+	delete table.rule;
+	delete table.game.rule;
+	delete table.game.hand.firstIndicators;
+	delete table.game.hand.banned;
+	for (const player of table.game.hand.players) delete player.ragna;
+	assert.deepEqual([view('a').rule, view('a').game.indicators.length], ['gotou', 2]);
+	playUntil(table, send, () => table.game === null);
+	assert.deepEqual([view('a').rule, view('a').history[0].rule], ['gotou', 'gotou']);
 });

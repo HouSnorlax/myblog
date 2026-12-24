@@ -1,4 +1,4 @@
-// 五等サンマの対局の進行。
+// 対局の進行。五等サンマとラグナ麻雀で共通の流れだけを書き、違うところは rules.js の決まり（ruleOf）に任せる。
 //
 // 対局の状態は JSON にできる 1 つのオブジェクト（game）で、ここにある関数がそれを書き換える。
 // 通信や保存、時刻は扱わない（worker/mahjong/table.js と room.js の仕事）。乱数は random(n)（0 以上 n 未満の整数）を受け取る。
@@ -13,46 +13,25 @@ import {
 	POCCHI,
 	SOUTH,
 	SPRING,
-	SUMMER,
 	TILE_COUNT,
-	WINTER,
 	doraOf,
-	isFive,
-	isGold,
-	isRed,
-	isSeason,
-	isYaochu,
+	isAutoPulled,
+	isPocchi,
 	kindOf,
-	neighborsOf,
+	markOf,
+	numberOf,
 } from './tiles.js';
-import { countKinds, isThirteenOrphans, isWinningShape, waitsOf } from './hand.js';
-import { evaluate, ronPoints, tsumoPoints } from './score.js';
+import { countKinds, isOpen, isThirteenOrphans, isWinningShape, startsSequence, waitsOf } from './hand.js';
+import { ronPoints, tsumoPoints } from './score.js';
 import { findPatterns } from './river.js';
-import { START_POINTS, settleGame } from './final.js';
+import { ruleOf } from './rules.js';
+import { indicatorsOf, remainingOf, supply, uraIndicatorsOf } from './wall.js';
 
 export const SEATS = [0, 1, 2];
 const RIICHI_POINTS = 1000;
 const LAST_ROUND = 5;
 const NOTEN_POINTS = 2000;
-const HONBA_RON = 2000;
-const HONBA_TSUMO = 1000;
-const GOLD_CHIPS = 2;
-/** 四北四華。ロンでも全員からもらう */
-const FOUR_NORTHS_FOUR_SEASONS_CHIPS = 100;
-/** アリスとチューリップの、当たり 1 枚の祝儀 */
-const ALICE_CHIPS = 2;
-const TULIP_CHIPS = 1;
 const MAX_KANS = 4;
-
-// 山の並び。2 枚ずつ重ねた「山」を、後ろ（配牌を取り始めた側の反対）から 0・1・2… と数える。
-//   0〜5   抜いた牌と槓の補充（12 枚）
-//   6・7   最初からめくるドラ表示牌（上）と裏ドラ表示牌（下）
-//   8〜11  槓をするたびに、ここへドラ表示牌が 1 つずつ増える
-// 残りは全部ツモる。槓が入ると、ツモれるのはその分手前まで
-const FIRST_DORA_STACK = 6;
-const FIRST_KAN_STACK = 8;
-const upperOf = (stack) => TILE_COUNT - stack * 2 - 2;
-const lowerOf = (stack) => TILE_COUNT - stack * 2 - 1;
 
 const next = (seat) => (seat + 1) % 3;
 
@@ -60,13 +39,6 @@ export const dealerOf = (game) => game.round % 3;
 export const roundWindOf = (game) => (game.round < 3 ? EAST : SOUTH);
 /** 自風。東・南・西（北家はいない） */
 export const seatWindOf = (game, seat) => EAST + ((seat - dealerOf(game) + 3) % 3);
-
-/** まだツモれる牌の数 */
-export const remainingOf = (hand) => upperOf(FIRST_KAN_STACK + hand.kans) + 2 - hand.pos;
-
-/** めくれているドラ表示牌 */
-export const indicatorsOf = (hand) =>
-	Array.from({ length: 2 + hand.kans }, (_, i) => hand.wall[upperOf(FIRST_DORA_STACK + i)]);
 
 const removeOne = (list, value) => {
 	const index = list.indexOf(value);
@@ -76,16 +48,16 @@ const removeOne = (list, value) => {
 
 /** 手の内のすべて（ツモった牌を含む） */
 const heldBy = (player) => (player.drawn === null ? player.tiles : [...player.tiles, player.drawn]);
-const isOpen = (meld) => meld.type !== 'ankan';
 /** 今の待ち（ツモった牌は含めない） */
-export const currentWaits = (player) => waitsOf(countKinds(player.tiles), player.melds);
+export const currentWaits = (game, player) => waitsOf(countKinds(player.tiles), player.melds, ruleOf(game).shapes);
 
 /**
  * @param {(n: number) => number} random
+ * @param {number} firstTile
  * @returns {number[]}
  */
-function shuffledWall(random) {
-	const wall = Array.from({ length: TILE_COUNT }, (_, id) => id);
+function shuffledWall(random, firstTile) {
+	const wall = Array.from({ length: TILE_COUNT }, (_, i) => firstTile + i);
 	for (let i = wall.length - 1; i > 0; i--) {
 		const j = random(i + 1);
 		[wall[i], wall[j]] = [wall[j], wall[i]];
@@ -96,17 +68,21 @@ function shuffledWall(random) {
 /**
  * 新しい対局を始める
  * @param {(n: number) => number} random
+ * @param {'gotou' | 'ragna'} rule 五等サンマかラグナ麻雀か
  * @param {number[]} [wall] テスト用に山を決めるとき
  */
-export function createGame(random, wall) {
+export function createGame(random, rule, wall) {
+	const { startPoints, hasYakitori } = ruleOf({ rule });
 	const game = {
+		rule,
 		round: 0,
 		honba: 0,
+		/** 場に出ている供託。1000 点を 1 と数える（ラグナ立直の 1 万点は 10） */
 		sticks: 0,
-		points: SEATS.map(() => START_POINTS),
+		points: SEATS.map(() => startPoints),
 		chips: SEATS.map(() => 0),
-		/** まだ一度もアガっていないか */
-		yakitori: SEATS.map(() => true),
+		/** まだ一度もアガっていないか（焼き鳥のないゲームでは、いつも false） */
+		yakitori: SEATS.map(() => hasYakitori),
 		hand: null,
 		result: null,
 		final: null,
@@ -117,12 +93,13 @@ export function createGame(random, wall) {
 	return game;
 }
 
-function deal(game, random, wall = shuffledWall(random)) {
+function deal(game, random, wall = shuffledWall(random, ruleOf(game).firstTile)) {
 	const dealer = dealerOf(game);
 	game.result = null;
 	const hand = {
 		wall,
 		pos: 0,
+		firstIndicators: ruleOf(game).indicators,
 		kans: 0,
 		/** 補充に使った枚数 */
 		supplied: 0,
@@ -136,6 +113,8 @@ function deal(game, random, wall = shuffledWall(random)) {
 		call: null,
 		/** リーチを宣言して、その牌が通るのを待っている席 */
 		declaring: null,
+		/** 鳴いた直後に切れない種類（喰い替えの禁止） */
+		banned: [],
 		/** 一番新しい捨て牌（画面で目立たせる） */
 		last: null,
 		players: SEATS.map(() => ({
@@ -143,12 +122,15 @@ function deal(game, random, wall = shuffledWall(random)) {
 			drawn: null,
 			melds: [],
 			nuki: [],
+			/** 自動で抜いた牌（五等サンマでは季節牌、ラグナ麻雀では五萬） */
 			seasons: [],
 			/** 河に見えている牌（鳴かれた牌は除く） */
 			river: [],
 			/** 捨てたすべての牌（フリテンと流し役満の判定用） */
 			discards: [],
 			riichi: 0,
+			/** リーチがラグナ立直か */
+			ragna: false,
 			ippatsu: false,
 			/** 見逃しによるフリテン。次のツモまで（リーチ後はその局の最後まで） */
 			missed: false,
@@ -162,22 +144,14 @@ function deal(game, random, wall = shuffledWall(random)) {
 		player.tiles = sortTiles(hand.wall.slice(hand.pos, hand.pos + 13));
 		hand.pos += 13;
 	}
-	// 配られた季節牌は、親から順に、最初のツモの前に抜く
+	// 配られた季節牌と五萬は、親から順に、最初のツモの前に抜く
 	for (let i = 0; i < 3; i++) pullSeasons(game, (dealer + i) % 3);
 }
 
 const sortTiles = (ids) => [...ids].sort((a, b) => a - b);
 
-/** 補充の牌を 1 枚取る（北・季節牌を抜いたときと、槓をしたとき） */
-function supply(hand) {
-	const stack = Math.floor(hand.supplied / 2);
-	const position = hand.supplied % 2 === 0 ? upperOf(stack) : lowerOf(stack);
-	hand.supplied++;
-	return hand.wall[position];
-}
-
 /**
- * 季節牌を抜いて補充する。続けて引いたときも抜く。
+ * 季節牌と五萬を抜いて補充する。続けて引いたときも抜く。
  * 春を抜くと、抜いている季節牌の数だけ祝儀がもらえる。その後に抜いた季節牌も 1 枚ずつもらえるので、
  * 順番で合計は変わらないが、1 度にまとめて見せられるように春を最後に抜く
  */
@@ -186,7 +160,7 @@ function pullSeasons(game, seat) {
 	const player = hand.players[seat];
 	for (;;) {
 		const seasons = heldBy(player)
-			.filter((id) => isSeason(kindOf(id)))
+			.filter((id) => isAutoPulled(kindOf(id)))
 			.sort((a, b) => (kindOf(a) === SPRING ? 1 : 0) - (kindOf(b) === SPRING ? 1 : 0) || a - b);
 		if (seasons.length === 0) return;
 		const id = seasons[0];
@@ -220,8 +194,8 @@ function payChips(chips, seat, count, from) {
 
 /**
  * その席が今できる操作。空なら待つだけ。
- * 'discard:<id>' 'riichi:<id>' 'tsumo' 'nuki' 'ankan:<kind>' 'kakan:<kind>'
- * 'ron' 'pon:<id>,<id>' 'kan' 'pass' 'roll' 'ok' 'stop'
+ * 'discard:<id>' 'riichi:<id>' 'ragna:<id>' 'tsumo' 'nuki' 'ankan:<kind>' 'kakan:<kind>'
+ * 'ron' 'pon:<id>,<id>' 'chi:<id>,<id>' 'kan' 'pass' 'roll' 'ok' 'stop'
  * @returns {string[]}
  */
 export function legalActions(game, seat) {
@@ -255,7 +229,7 @@ function turnActions(game, seat) {
 		// リーチ後に選べるのは、引いた牌のことだけ
 		const kind = kindOf(player.drawn);
 		if (kind === NORTH) return [...actions, 'nuki'];
-		if (canKan(hand) && keepsWaitsWithAnkan(player, kind)) actions.push(`ankan:${kind}`);
+		if (canKan(hand) && keepsWaitsWithAnkan(game, player, kind)) actions.push(`ankan:${kind}`);
 		return [...actions, `discard:${player.drawn}`];
 	}
 
@@ -271,21 +245,33 @@ function turnActions(game, seat) {
 			}
 		}
 	}
-	// 北は切れない（抜くだけ）
-	const discardable = held.filter((id) => kindOf(id) !== NORTH);
-	// 鳴いた後に手の内が北だけになったら、切る牌がないので抜けるようにする
+	const discardable = discardableFrom(held, hand.banned ?? []);
+	// 鳴いた後に、手の内に北と喰い替えになる牌しかなければ、切る牌がないので抜けるようにする
 	if (!drew && discardable.length === 0) actions.push('nuki');
 	if (canRiichi(game, seat)) {
+		const { ragnaRiichiPoints } = ruleOf(game);
+		const canRagna = ragnaRiichiPoints !== null && game.points[seat] >= ragnaRiichiPoints;
 		for (const id of discardable) {
-			const rest = held.filter((t) => t !== id);
-			if (waitsOf(countKinds(rest), player.melds).length > 0) actions.push(`riichi:${id}`);
+			if (waitsAfterDiscard(game, seat, id).length === 0) continue;
+			actions.push(`riichi:${id}`);
+			if (canRagna) actions.push(`ragna:${id}`);
 		}
 	}
 	for (const id of discardable) actions.push(`discard:${id}`);
 	return actions;
 }
 
-/** 門前で、供託の 1000 点があり、次のツモが残っていること */
+/** 切れる牌。北は切れない（抜くだけ） */
+const discardableFrom = (ids, banned) => ids.filter((id) => kindOf(id) !== NORTH && !banned.includes(kindOf(id)));
+
+/** その牌を切った後の待ち */
+export function waitsAfterDiscard(game, seat, id) {
+	const player = game.hand.players[seat];
+	const rest = heldBy(player).filter((t) => t !== id);
+	return waitsOf(countKinds(rest), player.melds, ruleOf(game).shapes);
+}
+
+/** 門前で、供託の 1000 点があり、必要な数のツモが残っていること */
 function canRiichi(game, seat) {
 	const { hand } = game;
 	const player = hand.players[seat];
@@ -293,23 +279,25 @@ function canRiichi(game, seat) {
 		player.drawn !== null &&
 		!player.melds.some(isOpen) &&
 		game.points[seat] >= RIICHI_POINTS &&
-		remainingOf(hand) >= SEATS.length
+		remainingOf(hand) >= ruleOf(game).riichiDraws
 	);
 }
 
 /** リーチ後の暗槓。引いた牌でする槓で、待ちが変わらないときだけできる */
-function keepsWaitsWithAnkan(player, kind) {
+function keepsWaitsWithAnkan(game, player, kind) {
 	const same = player.tiles.filter((id) => kindOf(id) === kind);
 	if (same.length !== 3) return false;
 	const rest = player.tiles.filter((id) => kindOf(id) !== kind);
-	const after = waitsOf(countKinds(rest), [...player.melds, { type: 'ankan', kind, tiles: [...same, player.drawn] }]);
-	const before = currentWaits(player);
+	const melds = [...player.melds, { type: 'ankan', kind, tiles: [...same, player.drawn] }];
+	const after = waitsOf(countKinds(rest), melds, ruleOf(game).shapes);
+	const before = currentWaits(game, player);
 	return after.length === before.length && after.every((k, i) => k === before[i]);
 }
 
 /** 捨て牌に対して、ほかの人ができること。何もできない人は含まない */
 function discardOptions(game, from, id) {
 	const { hand } = game;
+	const { hasChi } = ruleOf(game);
 	const kind = kindOf(id);
 	const canCall = remainingOf(hand) > 0;
 	const options = {};
@@ -319,25 +307,59 @@ function discardOptions(game, from, id) {
 		if (canRon(game, seat, id)) own.push('ron');
 		if (canCall && !player.riichi) {
 			const same = player.tiles.filter((t) => kindOf(t) === kind);
-			if (same.length >= 2) own.push(...ponChoices(same));
+			const pons = pairsOf(same, same).map((pair) => ({ name: 'pon', pair }));
+			// チーは、次の人だけができる
+			const chis = hasChi && seat === next(from) ? chiPairs(player.tiles, kind).map((pair) => ({ name: 'chi', pair })) : [];
+			const allowed = ({ name, pair }) => !hasChi || canDiscardAfterCall(player, name, pair, kind);
+			const texts = (calls) => calls.filter(allowed).map(({ name, pair }) => `${name}:${pair.join(',')}`);
+			own.push(...texts(pons));
 			if (same.length === 3 && canKan(hand)) own.push('kan');
+			own.push(...texts(chis));
 		}
 		if (own.length > 0) options[seat] = [...own, 'pass'];
 	}
 	return options;
 }
 
-/** ポンに使う 2 枚の選び方。5 は、赤と金の組み合わせが違うものだけを分ける */
-function ponChoices(same) {
-	const color = (id) => (isRed(id) ? 'r' : isGold(id) ? 'g' : '-');
-	const choices = new Map();
-	for (let i = 0; i < same.length; i++) {
-		for (let j = i + 1; j < same.length; j++) {
-			const key = [color(same[i]), color(same[j])].sort().join('');
-			if (!choices.has(key)) choices.set(key, `pon:${same[i]},${same[j]}`);
+/** 見分ける必要のある色や印。五等サンマの白ポッチは、鳴けば普通の白と同じなので分けない */
+const lookOf = (id) => (id === POCCHI ? null : markOf(id));
+
+/** a と b から 1 枚ずつ選ぶ組み合わせ。色や印の組み合わせが同じものは、1 つにまとめる */
+function pairsOf(a, b) {
+	const pairs = new Map();
+	for (const x of a) {
+		for (const y of b) {
+			if (x === y) continue;
+			const key = [`${kindOf(x)}${lookOf(x)}`, `${kindOf(y)}${lookOf(y)}`].sort().join();
+			if (!pairs.has(key)) pairs.set(key, [x, y]);
 		}
 	}
-	return [...choices.values()];
+	return [...pairs.values()];
+}
+
+/** チーに使う 2 枚の選び方 */
+function chiPairs(tiles, kind) {
+	const ofKind = (k) => tiles.filter((id) => kindOf(id) === k);
+	return [kind - 2, kind - 1, kind].filter(startsSequence).flatMap((start) => {
+		const [low, high] = [start, start + 1, start + 2].filter((k) => k !== kind);
+		return pairsOf(ofKind(low), ofKind(high));
+	});
+}
+
+/** 喰い替えになるので、鳴いた直後に切れない種類。鳴いた牌と同じ牌と、チーした順子の反対の端につながる牌 */
+function bannedAfterCall(name, pair, kind) {
+	if (name === 'pon') return [kind];
+	const start = Math.min(kind, ...pair.map(kindOf));
+	const banned = [kind];
+	if (kind === start && numberOf(kind) <= 6) banned.push(kind + 3);
+	if (kind === start + 2 && numberOf(kind) >= 4) banned.push(kind - 3);
+	return banned;
+}
+
+/** 鳴いた後に、切れる牌か抜ける北が残るか */
+function canDiscardAfterCall(player, name, pair, kind) {
+	const rest = player.tiles.filter((id) => !pair.includes(id));
+	return rest.some((id) => kindOf(id) === NORTH) || discardableFrom(rest, bannedAfterCall(name, pair, kind)).length > 0;
 }
 
 export function isFuriten(player, waits) {
@@ -349,24 +371,23 @@ function canRon(game, seat, id, by = 'discard') {
 	const player = game.hand.players[seat];
 	const kind = kindOf(id);
 	const counts = countKinds([...player.tiles, id]);
-	if (!isWinningShape(counts, player.melds)) return false;
+	if (!isWinningShape(counts, player.melds, ruleOf(game).shapes)) return false;
 	// 暗槓の牌でアガれるのは国士無双だけ
 	if (by === 'ankan' && !(player.melds.length === 0 && isThirteenOrphans(counts))) return false;
-	const waits = currentWaits(player);
+	const waits = currentWaits(game, player);
 	if (!waits.includes(kind) || isFuriten(player, waits)) return false;
-	return evaluate(winContext(game, seat, { kind, id, from: game.hand.turn, by, ura: [] })) !== null;
+	return ruleOf(game).evaluate(winContext(game, seat, { kind, id, from: game.hand.turn, by, ura: [] })) !== null;
 }
 
 /** ツモった牌の読み方。白ポッチはリーチ後ならどの待ちとしても読める。空ならアガれない */
 function tsumoReadings(game, seat) {
 	const player = game.hand.players[seat];
-	const waits = currentWaits(player);
+	const waits = currentWaits(game, player);
 	if (waits.length === 0) return [];
-	const kind = kindOf(player.drawn);
-	const kinds = player.riichi && player.drawn === POCCHI ? waits : waits.filter((k) => k === kind);
-	return kinds.filter(
-		(k) => evaluate(winContext(game, seat, { kind: k, id: player.drawn, from: null, by: 'tsumo', ura: [] })) !== null,
-	);
+	const id = player.drawn;
+	const kinds = player.riichi && isPocchi(id) ? waits : waits.filter((k) => k === kindOf(id));
+	const { evaluate } = ruleOf(game);
+	return kinds.filter((k) => evaluate(winContext(game, seat, { kind: k, id, from: null, by: 'tsumo', ura: [] })) !== null);
 }
 
 // ---------------------------------------------------------------- 操作を実行する
@@ -432,6 +453,7 @@ function actOnTurn(game, seat, name, value) {
 			const drew = player.drawn !== null && kindOf(player.drawn) === NORTH;
 			const id = drew ? player.drawn : player.tiles.find((t) => kindOf(t) === NORTH);
 			takeFromHand(player, [id]);
+			hand.banned = [];
 			player.nuki.push(id);
 			game.events.push({ type: 'nuki', seat, id });
 			askRon(game, seat, id, 'nuki');
@@ -458,7 +480,9 @@ function actOnTurn(game, seat, name, value) {
 			return;
 		}
 		case 'riichi':
+		case 'ragna':
 			hand.declaring = seat;
+			player.ragna = name === 'ragna';
 			discard(game, seat, Number(value));
 			return;
 		default:
@@ -486,9 +510,10 @@ function discard(game, seat, id) {
 	player.markNext = false;
 	player.discards.push({ id, called: false });
 	hand.last = id;
+	hand.banned = [];
 	game.events.push({ type: 'discard', seat, id, riichi: declares });
 
-	if (afterRiichi) {
+	if (afterRiichi && ruleOf(game).hasRiverPlay) {
 		const patterns = findPatterns(player.river.map((t) => kindOf(t.id)));
 		payPatterns(game, seat, patterns, 'river');
 	}
@@ -546,8 +571,15 @@ function reply(game, seat, action) {
 		);
 		return;
 	}
-	if (waiting.length > 0) return;
-	const caller = order.find((s) => call.replies[s] !== undefined && call.replies[s] !== 'pass');
+	const claims = order.filter((s) => call.replies[s] !== undefined && call.replies[s] !== 'pass');
+	const isChi = (action) => action.startsWith('chi:');
+	// ポンと槓はチーより先。先にチーと答えた人がいても、ポンできる人がまだ決めていなければ待つ
+	const strong = claims.find((s) => !isChi(call.replies[s]));
+	if (strong === undefined) {
+		const canBeat = (s) => claims.length === 0 || call.options[s].some((a) => a !== 'pass' && !isChi(a));
+		if (waiting.some(canBeat)) return;
+	}
+	const caller = strong ?? claims[0];
 	hand.call = null;
 	if (caller === undefined) continueAfterCall(game, call);
 	else takeDiscard(game, caller, call);
@@ -588,8 +620,9 @@ function acceptRiichi(game) {
 	// 誰も鳴かないうちの、最初の捨て牌でのリーチはダブルリーチ
 	player.riichi = player.discards.length === 1 && hand.calls === 0 ? 2 : 1;
 	player.ippatsu = true;
-	game.points[seat] -= RIICHI_POINTS;
-	game.sticks++;
+	const deposit = player.ragna ? ruleOf(game).ragnaRiichiPoints : RIICHI_POINTS;
+	game.points[seat] -= deposit;
+	game.sticks += deposit / 1000;
 	game.events.push({ type: 'riichi', seat });
 }
 
@@ -600,7 +633,7 @@ function markMissed(game, from, id, by) {
 		const player = game.hand.players[seat];
 		if (player.missed) continue;
 		if (by === 'ankan' && !isThirteenOrphans(countKinds([...player.tiles, id]))) continue;
-		if (currentWaits(player).includes(kindOf(id))) player.missed = true;
+		if (currentWaits(game, player).includes(kindOf(id))) player.missed = true;
 	}
 }
 
@@ -626,11 +659,18 @@ function takeDiscard(game, seat, call) {
 	const own =
 		name === 'kan' ? player.tiles.filter((t) => kindOf(t) === kind) : value.split(',').map((text) => Number(text));
 	takeFromHand(player, own);
-	player.melds.push({ type: name === 'kan' ? 'minkan' : 'pon', kind, tiles: [...own, id], from, called: id });
+	player.melds.push({
+		type: name === 'kan' ? 'minkan' : name,
+		kind: Math.min(kind, ...own.map(kindOf)),
+		tiles: [...own, id],
+		from,
+		called: id,
+	});
 	hand.turn = seat;
 	hand.state = 'turn';
-	game.events.push({ type: name === 'kan' ? 'kan' : 'pon', seat, from, id });
+	game.events.push({ type: name, seat, from, id });
 	if (name === 'kan') finishKan(game, seat, { counted: true });
+	else if (ruleOf(game).hasChi) hand.banned = bannedAfterCall(name, own, kind);
 }
 
 /** 槓の後の処理。ドラ表示牌を 1 枚増やし、1 枚補充する */
@@ -645,7 +685,9 @@ function finishKan(game, seat, { counted = false } = {}) {
 	const indicators = indicatorsOf(hand);
 	game.events.push({ type: 'dora', id: indicators.at(-1) });
 	// 槓でめくれたドラ表示牌の並びも河遊びになる（横だけ）
-	payPatterns(game, seat, findPatterns(indicators.map(kindOf), indicators.length), 'dora');
+	if (ruleOf(game).hasRiverPlay) {
+		payPatterns(game, seat, findPatterns(indicators.map(kindOf), indicators.length), 'dora');
+	}
 	player.drawn = supply(hand);
 	hand.rinshan = true;
 	hand.state = 'turn';
@@ -657,6 +699,7 @@ function finishKan(game, seat, { counted = false } = {}) {
 /**
  * 役と点数の計算に渡す材料をまとめる
  * @param {{ kind: number, id: number, from: number | null, by: string, ura: number[] }} win kind は見立てた種類（白ポッチ以外は id の種類と同じ）
+ * @returns {import('./yaku.js').WinContext}
  */
 function winContext(game, seat, { kind, id, from, by, ura }) {
 	const { hand } = game;
@@ -664,18 +707,12 @@ function winContext(game, seat, { kind, id, from, by, ura }) {
 	const tsumo = from === null;
 	const counts = countKinds(player.tiles);
 	counts[kind]++;
-	const ids = [...player.tiles, ...player.melds.flatMap((m) => m.tiles)];
-	// 白ポッチを五筒や五索に見立てたときは、赤でも金でもない 5 として扱う
-	if (kind === kindOf(id)) ids.push(id);
-	const kinds = [...player.tiles.map(kindOf), kind, ...player.melds.flatMap((m) => m.tiles.map(kindOf))];
+	const held = [...player.tiles, ...player.melds.flatMap((m) => m.tiles)];
+	const kinds = [...held.map(kindOf), kind];
+	// 抜いた牌にも、ドラが乗る
+	const own = [...kinds, ...[...player.nuki, ...player.seasons].map(kindOf)];
 	const hits = (indicators) =>
-		indicators
-			.map((indicator) => doraOf(kindOf(indicator)))
-			.reduce(
-				(sum, dora) =>
-					sum + kinds.filter((k) => k === dora).length + (dora === NORTH ? player.nuki.length : 0),
-				0,
-			);
+		indicators.map(doraOf).reduce((sum, dora) => sum + own.filter((k) => k === dora).length, 0);
 	const indicators = indicatorsOf(hand);
 	const last = remainingOf(hand) === 0;
 	return {
@@ -694,114 +731,62 @@ function winContext(game, seat, { kind, id, from, by, ura }) {
 		roundWind: roundWindOf(game),
 		dora: hits(indicators),
 		ura: hits(ura),
-		reds: ids.filter(isRed).length,
-		golds: ids.filter(isGold).length,
-		fives: kinds.filter(isFive).length,
+		ids: [...held, id],
+		kinds,
 		nuki: player.nuki.length,
-		seasons: activeSeasons(player, [...indicators, ...ura]),
+		pulled: player.seasons,
+		shown: [...indicators, ...ura],
 	};
-}
-
-/** 効果が働く季節牌。抜いたものに加えて、アガった人には表示牌（裏ドラ表示牌を含む）に出たものも働く */
-const activeSeasons = (player, indicators) => [...player.seasons, ...indicators].map(kindOf).filter(isSeason);
-
-/** リーチした人がアガったときにめくる裏ドラ表示牌。表と同じ数だけある */
-const uraOf = (hand, player) =>
-	player.riichi ? indicatorsOf(hand).map((_, i) => hand.wall[lowerOf(FIRST_DORA_STACK + i)]) : [];
-
-/**
- * アリスとチューリップ。ドラ表示牌の隣から山をめくり、当たりが出る間は続ける。
- * 冬の効果は上下 2 枚ずつ（アリス）、白ポッチでのアガりは前後の牌も当たり（チューリップ）
- */
-function flipTiles(hand, player, kinds, { both, tulip }) {
-	const rate = both ? ALICE_CHIPS : TULIP_CHIPS;
-	const steps = [];
-	let total = 0;
-	for (let stack = FIRST_KAN_STACK + hand.kans; upperOf(stack) >= hand.pos; stack++) {
-		const ids = both ? [hand.wall[upperOf(stack)], hand.wall[lowerOf(stack)]] : [hand.wall[upperOf(stack)]];
-		const step = ids.map((id) => ({ id, hits: countHits(player, kinds, kindOf(id), tulip) }));
-		steps.push(step);
-		const hits = step.reduce((sum, s) => sum + s.hits, 0);
-		total += hits * rate;
-		if (hits === 0) break;
-	}
-	return { both, tulip, steps, rate, total };
-}
-
-function countHits(player, kinds, flipped, tulip) {
-	// 季節牌がめくれたら、抜いている季節牌がすべて当たり
-	if (isSeason(flipped)) return player.seasons.length;
-	const targets = tulip ? neighborsOf(flipped) : [flipped];
-	return kinds.filter((k) => targets.includes(k)).length + (targets.includes(NORTH) ? player.nuki.length : 0);
 }
 
 /** アガり 1 人分の役・祝儀をまとめる */
 function scoreWin(game, { seat, from, id, by }) {
 	const { hand } = game;
+	const rule = ruleOf(game);
 	const player = hand.players[seat];
-	const meldTiles = player.melds.flatMap((m) => m.tiles);
-	const ura = uraOf(hand, player);
-	const pocchi = from === null && player.riichi > 0 && id === POCCHI;
-	const waits = currentWaits(player);
-	const kinds = pocchi ? waits : [kindOf(id)];
-	const seasons = activeSeasons(player, [...indicatorsOf(hand), ...ura]);
+	const ura = player.riichi ? uraIndicatorsOf(hand) : [];
+	const asPocchi = from === null && player.riichi > 0 && isPocchi(id);
 
 	let best = null;
-	for (const kind of kinds) {
+	for (const kind of asPocchi ? currentWaits(game, player) : [kindOf(id)]) {
 		const ctx = winContext(game, seat, { kind, id, from, by, ura });
-		const score = evaluate(ctx);
+		const score = rule.evaluate(ctx);
 		if (!score) continue;
-		const chips = [
-			['赤5', ctx.reds],
-			['金5', ctx.golds * GOLD_CHIPS],
-			['一発', ctx.ippatsu ? 1 : 0],
-			['裏ドラ', ctx.ura],
-			['北', player.nuki.length],
-			[score.chipLabel, score.chips],
-			// 表示牌に出た春は、抜いている季節牌と表示牌の季節牌の数だけもらえる
-			['春（表示牌）', seasons.includes(SPRING) && !player.seasons.some((s) => kindOf(s) === SPRING) ? seasons.length : 0],
-		];
-		const flips =
-			seasons.includes(WINTER) || pocchi
-				? flipTiles(hand, player, [...player.tiles, ...meldTiles].map(kindOf).concat(kind), {
-						both: seasons.includes(WINTER),
-						tulip: pocchi,
-					})
-				: null;
-		if (flips) chips.push([flips.tulip ? 'チューリップ' : 'アリス', flips.total]);
-		const total = chips.reduce((sum, [, n]) => sum + n, 0);
+		const bonus = rule.chipsFor({ game, hand, player, ctx, score, from, id, asPocchi });
+		const { doubles = [] } = bonus;
+		// 倍になるものが重なったら、2 つで 3 倍、3 つで 4 倍
+		const total = bonus.chips.reduce((sum, [, n]) => sum + n, 0) * (1 + doubles.length);
 		if (!best || score.rank > best.score.rank || (score.rank === best.score.rank && total > best.total)) {
-			best = { kind, score, chips: chips.filter(([, n]) => n > 0), total, flips };
+			best = { kind, score, bonus, doubles, total };
 		}
 	}
 	if (!best) throw new Error('win without yaku');
+	const { score, bonus, doubles, total } = best;
 	return {
 		seat,
 		from,
 		id,
 		by,
 		/** 白ポッチを何に見立てたか */
-		pocchiAs: pocchi ? best.kind : null,
+		pocchiAs: asPocchi ? best.kind : null,
 		ippatsu: player.ippatsu,
-		seasons,
+		/** 効果のあった季節牌の種類 */
+		seasons: bonus.seasons ?? [],
 		ura,
-		yaku: best.score.yaku,
-		yakuman: best.score.yakuman,
-		han: best.score.han,
-		rank: best.score.rank,
-		rankName: best.score.rankName,
-		chips: best.chips,
-		chipTotal: best.total,
-		allChips: allChips(player, seasons),
-		flips: best.flips,
+		yaku: score.yaku,
+		yakuman: score.yakuman,
+		han: score.han,
+		rank: score.rank,
+		rankName: score.rankName,
+		note: score.note ?? '',
+		chips: bonus.chips.filter(([, n]) => n > 0),
+		/** 祝儀の全体を倍にしたもの */
+		doubles,
+		chipTotal: total,
+		allChips: bonus.allChips ?? 0,
+		flips: bonus.flips,
 	};
 }
-
-const isFourSeasons = (seasons) => new Set(seasons).size === 4;
-const isFourNorths = (player) => player.nuki.length === 4;
-/** ロンでも全員からもらう祝儀（四北四華） */
-const allChips = (player, seasons) =>
-	isFourNorths(player) && isFourSeasons(seasons) ? FOUR_NORTHS_FOUR_SEASONS_CHIPS : 0;
 
 function endInWin(game, wins) {
 	const scored = wins.map((win) => scoreWin(game, win));
@@ -811,17 +796,21 @@ function endInWin(game, wins) {
 /** 流局。流し役満があればアガりと同じに扱い、なければノーテン罰符を動かす */
 function endInDraw(game) {
 	const { hand } = game;
+	const rule = ruleOf(game);
 	const order = [dealerOf(game), next(dealerOf(game)), next(next(dealerOf(game)))];
-	const flowing = order.filter((seat) => isFlowingYakuman(hand.players[seat]));
+	const flowing = order.filter((seat) => rule.isFlowing?.(hand.players[seat]));
 	if (flowing.length > 0) {
 		settle(
 			game,
 			'nagashi',
-			flowing.map((seat) => scoreFlowing(game, seat)),
+			flowing.map((seat) => rule.scoreFlowing(hand, seat)),
 		);
 		return;
 	}
-	const tenpai = SEATS.map((seat) => currentWaits(hand.players[seat]).length > 0);
+	const tenpai = hand.players.map(({ tiles, melds }) => {
+		// 自分で 4 枚とも使っている牌だけを待つ形は、空テンでもよいゲームではテンパイになる
+		return waitsOf(countKinds(tiles), melds, rule.shapes, { countEmpty: rule.tenpaiStays }).length > 0;
+	});
 	const count = tenpai.filter(Boolean).length;
 	const pointDeltas = SEATS.map((seat) => {
 		if (count === 0 || count === 3) return 0;
@@ -830,44 +819,10 @@ function endInDraw(game) {
 	finishResult(game, { type: 'draw', wins: [], tenpai, pointDeltas, chipDeltas: SEATS.map(() => 0), rolls: [] });
 }
 
-/** 自分が鳴かず、鳴かれもせず、捨て牌がすべて一・九・字牌 */
-const isFlowingYakuman = (player) =>
-	player.discards.length > 0 &&
-	!player.melds.some(isOpen) &&
-	player.discards.every((d) => !d.called && isYaochu(kindOf(d.id)));
-
-function scoreFlowing(game, seat) {
-	const player = game.hand.players[seat];
-	const seasons = activeSeasons(player, indicatorsOf(game.hand));
-	const summer = seasons.includes(SUMMER);
-	const chips = [
-		['純正役満', summer ? 15 : 10],
-		['北', player.nuki.length],
-	].filter(([, n]) => n > 0);
-	return {
-		seat,
-		from: null,
-		id: null,
-		by: 'nagashi',
-		pocchiAs: null,
-		ippatsu: false,
-		seasons,
-		ura: [],
-		yaku: [],
-		yakuman: ['流し役満'],
-		han: 0,
-		rank: summer ? 8 : 7,
-		rankName: `役満${summer ? '（夏で5倍満）' : ''}`,
-		chips,
-		chipTotal: chips.reduce((sum, [, n]) => sum + n, 0),
-		allChips: allChips(player, seasons),
-		flips: null,
-	};
-}
-
 /** アガりの点数と祝儀を動かす。wins は、放銃した人（ツモなら親）から近い順 */
 function settle(game, type, wins) {
 	const { hand } = game;
+	const rule = ruleOf(game);
 	const dealer = dealerOf(game);
 	const pointDeltas = SEATS.map(() => 0);
 	const chipDeltas = SEATS.map(() => 0);
@@ -879,12 +834,12 @@ function settle(game, type, wins) {
 		if (win.from === null) {
 			for (const seat of SEATS) {
 				if (seat === win.seat) continue;
-				const pay = tsumoPoints(win.rank, win.seat === dealer, seat === dealer) + honba * HONBA_TSUMO;
+				const pay = tsumoPoints(win.rank, win.seat === dealer, seat === dealer) + honba * rule.honba.tsumo;
 				own[seat] -= pay;
 				own[win.seat] += pay;
 			}
 		} else {
-			const pay = ronPoints(win.rank, win.seat === dealer) + honba * HONBA_RON;
+			const pay = ronPoints(win.rank, win.seat === dealer) + honba * rule.honba.ron;
 			own[win.from] -= pay;
 			own[win.seat] += pay;
 		}
@@ -899,32 +854,21 @@ function settle(game, type, wins) {
 		payChips(chipDeltas, win.seat, win.chipTotal, win.from);
 		payChips(chipDeltas, win.seat, win.allChips, null);
 
-		for (const [reason, times] of diceReasons(hand.players[win.seat], win)) {
+		for (const [reason, times] of rule.diceReasons(hand.players[win.seat], win)) {
 			rolls.push({ seat: win.seat, from: win.from, reason, times, dice: [], chips: 0, done: false });
 		}
 	});
 
-	// 飛んだ人は、この局で払って 0 点以下になった人だけ。飛ばした人（wins[0]）との精算は終局のとき
-	const busted = SEATS.filter((seat) => pointDeltas[seat] < 0 && game.points[seat] + pointDeltas[seat] <= 0);
+	// 飛んだ人は、この局で払って点がなくなった人だけ。飛ばした人（wins[0]）との精算は終局のとき
+	const busted = SEATS.filter((seat) => pointDeltas[seat] < 0 && rule.isBust(game.points[seat] + pointDeltas[seat]));
 	finishResult(game, { type, wins, tenpai: null, pointDeltas, chipDeltas, rolls, busted });
 }
 
-/**
- * 出目金を振る理由と、目の合計を何倍にするか。理由 1 つにつき 1 回振る
- * @returns {[string, number][]}
- */
-function diceReasons(player, win) {
-	const norths = isFourNorths(player);
-	const seasons = isFourSeasons(win.seasons);
-	/** @type {[string, number][]} */
-	const reasons = [];
-	if (win.yakuman.length > 0) reasons.push(['純正役満', 1]);
-	if (norths && seasons) reasons.push(['四北四華', 2]);
-	else if (norths) reasons.push(['四北', 1]);
-	else if (seasons) reasons.push(['四華', 1]);
-	if (win.pocchiAs !== null && win.ippatsu) reasons.push(['即白ポッチ', 1]);
-	return reasons;
-}
+/** 親が続けるか。アガったときと、ゲームによっては流局でテンパイしていたとき */
+const dealerStays = (game, { wins, tenpai }) =>
+	wins.some((win) => win.seat === dealerOf(game)) || (ruleOf(game).tenpaiStays && Boolean(tenpai?.[dealerOf(game)]));
+
+const isAnyoneBust = (game) => game.points.some(ruleOf(game).isBust);
 
 function finishResult(game, result) {
 	const { hand } = game;
@@ -934,17 +878,14 @@ function finishResult(game, result) {
 		game.points[seat] += result.pointDeltas[seat];
 		game.chips[seat] += result.chipDeltas[seat];
 	});
-	const dealer = dealerOf(game);
-	const dealerWon = result.wins.some((win) => win.seat === dealer);
-	const bust = game.points.some((points) => points <= 0);
+	const canStop = game.round >= ruleOf(game).leaveFrom && dealerStays(game, result) && !isAnyoneBust(game);
 	game.result = {
 		busted: [],
 		...result,
 		honba: game.honba,
-		dealerWon,
 		ok: SEATS.map(() => false),
-		/** 最後の局で親がアガったら、親は終わるかどうかを選べる */
-		canStop: game.round === LAST_ROUND && dealerWon && !bust ? dealer : null,
+		/** 続けられる親が、続けずに終えるかどうかを選べるとき、その席。最後の局なら対局が終わり、その前なら親が流れる */
+		canStop: canStop ? dealerOf(game) : null,
 		stop: false,
 	};
 	game.events.push({ type: 'result' });
@@ -975,19 +916,17 @@ function nextHand(game, random) {
 	const { result } = game;
 	// 結果を見ている間は変えない（画面の「鳥」の印が消えて、名前の位置が動かないように）
 	for (const { seat } of result.wins) game.yakitori[seat] = false;
-	const bust = game.points.some((points) => points <= 0);
-	const over = game.round === LAST_ROUND && (!result.dealerWon || result.stop);
-	if (bust || over) {
+	const stays = dealerStays(game, result) && !result.stop;
+	if (isAnyoneBust(game) || (game.round === LAST_ROUND && !stays)) {
 		endGame(game);
 		return;
 	}
-	// 連荘は親がアガったときだけ。流局なら親が移り、本場は増える
-	const won = result.wins.length > 0;
-	if (result.dealerWon) {
+	if (stays) {
 		game.honba++;
 	} else {
+		// 流局で親が移るときは本場が増える。アガりの後と、親が自分で流したときは 0 に戻る
 		game.round++;
-		game.honba = won ? 0 : game.honba + 1;
+		game.honba = result.wins.length > 0 || result.stop ? 0 : game.honba + 1;
 	}
 	deal(game, random);
 }
@@ -1000,7 +939,8 @@ function endGame(game) {
 	points[order[0]] += game.sticks * RIICHI_POINTS;
 	game.sticks = 0;
 	const busts = result.busted.map((seat) => ({ seat, by: result.wins[0].seat }));
-	game.final = { order, points: [...points], ...settleGame({ points, order, yakitori, busts }), chips: [...chips] };
+	const settled = ruleOf(game).settle({ points, order, chips, yakitori, busts });
+	game.final = { order, points: [...points], ...settled, chips: [...chips] };
 	game.hand = null;
 	game.result = null;
 	game.events.push({ type: 'final' });

@@ -7,7 +7,7 @@ export interface Settings {
 	autoNuki: boolean;
 	/** タッチ操作で、1 回のタップで切る */
 	oneTap: boolean;
-	/** ポンとカンを聞かない。次の局になると元に戻る（保存しない） */
+	/** ポン・カン・チーを聞かない。次の局になると元に戻る（保存しない） */
 	noCalls: boolean;
 }
 

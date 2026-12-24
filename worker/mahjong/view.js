@@ -1,9 +1,9 @@
 // 対局の状態から、1 人の画面に送る内容を作る。
 // ほかの人の手牌と山は決して含めない（含めるのは枚数だけ）。返事を待っている相手が誰かも伝えない
 
-import { SEATS, currentWaits, dealerOf, indicatorsOf, isFuriten, legalActions, remainingOf, seatWindOf } from './game.js';
-import { countKinds, waitsOf } from './hand.js';
-import { kindOf } from './tiles.js';
+import { SEATS, currentWaits, dealerOf, isFuriten, legalActions, seatWindOf, waitsAfterDiscard } from './game.js';
+import { KIND_COUNT, kindOf } from './tiles.js';
+import { indicatorsOf, remainingOf } from './wall.js';
 
 /**
  * @param {object} game
@@ -36,6 +36,7 @@ export function viewFor(game, seat) {
 				yakitori: game.yakitori[s],
 				river: player.river,
 				riichi: player.riichi > 0 || hand.declaring === s,
+				ragna: Boolean(player.ragna),
 				// 手牌を見せるのは、アガった人と、流局でテンパイしていた人だけ
 				...(isRevealed(result, s) ? { tiles: player.tiles } : {}),
 			};
@@ -61,15 +62,14 @@ function ownView(game, seat) {
 	const withLeft = (kinds) => kinds.map((kind) => ({ kind, left: 4 - seen[kind] }));
 	// 鳴いた直後は 1 枚切るまで待ちが決まらない
 	const settled = player.tiles.length % 3 === 1;
-	const waits = settled ? currentWaits(player) : [];
+	const waits = settled ? currentWaits(game, player) : [];
 
 	/** リーチできる牌ごとの、切った後の待ち */
 	const riichiWaits = {};
 	for (const action of actions) {
 		if (!action.startsWith('riichi:')) continue;
 		const id = Number(action.slice('riichi:'.length));
-		const rest = [...player.tiles, player.drawn].filter((t) => t !== id);
-		riichiWaits[id] = withLeft(waitsOf(countKinds(rest), player.melds));
+		riichiWaits[id] = withLeft(waitsAfterDiscard(game, seat, id));
 	}
 	const { call } = hand;
 	return {
@@ -95,7 +95,7 @@ function countSeen(game, seat) {
 		...indicatorsOf(hand),
 		...hand.players.flatMap((p) => [...p.river.map((t) => t.id), ...p.melds.flatMap((m) => m.tiles), ...p.nuki]),
 	];
-	const seen = new Array(31).fill(0);
+	const seen = new Array(KIND_COUNT).fill(0);
 	for (const id of ids) seen[kindOf(id)]++;
 	return seen;
 }

@@ -1,16 +1,16 @@
 // 画面の部品。名前などの文字は、必ず文字のまま入れる（HTML としては扱わない）
 import {
 	EAST,
-	POCCHI,
 	SPRING,
-	isGold,
-	isRed,
+	TILE_COUNT,
 	kindName,
 	kindOf,
+	markOf,
 	numberOf,
 	suitOf,
 	tileName,
 } from '../../../worker/mahjong/tiles.js';
+import type { Mark } from '../../../worker/mahjong/tiles.js';
 
 export type Child = Node | string | null | undefined | false;
 
@@ -51,13 +51,24 @@ export const signClass = (n: number) => (n > 0 ? 'is-plus' : n < 0 ? 'is-minus' 
 
 // ---------------------------------------------------------------- 牌
 
-/** public/mahjong/ にある絵の名前。m 萬子 / p 筒子 / s 索子 / z 字牌 / f 季節牌 */
-function imageName(kind: number, id?: number) {
-	if (id === POCCHI) return 'z5p';
+/** 色や印のある牌の、絵の名前の最後に付ける文字 */
+const MARK_LETTERS: Record<Mark, string> = {
+	red: 'r',
+	gold: 'g',
+	blue: 'b',
+	rainbow: 'x',
+	purple: 'v',
+	pink: 'k',
+	ragna: 'n',
+	pocchi: 'p',
+	double: 'w',
+};
+
+/** public/mahjong/ にある絵の名前。m 萬子 / p 筒子 / s 索子 / z 字牌 / f 季節牌 と数字 */
+function imageName(kind: number, mark: Mark | null = null) {
 	const suit = suitOf(kind);
 	const number = suit === 'z' ? kind - EAST + 1 : suit === 'f' ? kind - SPRING + 1 : numberOf(kind);
-	const color = id === undefined ? '' : isRed(id) ? 'r' : isGold(id) ? 'g' : '';
-	return `${suit}${number}${color}`;
+	return `${suit}${number}${mark ? MARK_LETTERS[mark] : ''}`;
 }
 
 function image(name: string, alt: string) {
@@ -72,7 +83,7 @@ function image(name: string, alt: string) {
 }
 
 /** 牌の絵。押せる牌はボタンの中に入れて使う */
-export const tileImage = (id: number) => image(imageName(kindOf(id), id), tileName(id));
+export const tileImage = (id: number) => image(imageName(kindOf(id), markOf(id)), tileName(id));
 
 export const tile = (id: number, className = '') => el('span', `tile ${className}`, tileImage(id));
 /** 種類だけが決まっている牌（待ちの表示など） */
@@ -84,5 +95,5 @@ export function tileBack(className = '') {
 	return node;
 }
 
-/** 対局中に絵が遅れて出ないよう、先に全部読み込んでおく */
-export const preloadTiles = () => Array.from({ length: 112 }, (_, id) => tileImage(id));
+/** 対局中に絵が遅れて出ないよう、2 つのゲームの牌を先に全部読み込んでおく */
+export const preloadTiles = () => Array.from({ length: TILE_COUNT * 2 }, (_, id) => tileImage(id));

@@ -1,19 +1,9 @@
 ---
-// 麻雀の部屋のルールの説明。内容は worker/mahjong/ の処理に合わせてある（変えるときは両方を直す）
-import { settleGame } from '../../worker/mahjong/final.js';
-import { SEAT_KEEP_MINUTES } from '../../worker/mahjong/limits.js';
-import { RANK_NAMES, ronPoints, tsumoPoints } from '../../worker/mahjong/score.js';
+// 五等サンマのルールの説明。内容は worker/mahjong/ の処理に合わせてある（変えるときは両方を直す）
+import { settleGame } from '../../../worker/mahjong/final.js';
+import PointsTable from './PointsTable.astro';
 
-const RANK_HAN = ['', '', '', '4〜5翻', '6〜7翻', '8〜10翻', '11〜12翻', '13翻〜', '夏のみ'];
 const points = (n: number) => n.toLocaleString('ja-JP');
-const scoreRows = RANK_NAMES.map((name: string, rank: number) => ({
-	name,
-	han: RANK_HAN[rank],
-	childRon: points(ronPoints(rank, false)),
-	childTsumo: `${points(tsumoPoints(rank, false, false))} / ${points(tsumoPoints(rank, false, true))}`,
-	dealerRon: points(ronPoints(rank, true)),
-	dealerTsumo: points(tsumoPoints(rank, true, false)),
-}));
 
 /** 終局の精算の例 */
 const EXAMPLE = [55000, 35000, 15000];
@@ -81,27 +71,7 @@ const signed = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
 </ul>
 
 <h3>点数</h3>
-<p>符は数えません。</p>
-<div class="table-box">
-	<table>
-		<thead>
-			<tr><th></th><th>子の<br />ロン</th><th>子のツモ<br />（子 / 親）</th><th>親の<br />ロン</th><th>親のツモ<br />（1人）</th></tr>
-		</thead>
-		<tbody>
-			{
-				scoreRows.map((row) => (
-					<tr>
-						<th>{row.name}{row.han && <small>{row.han}</small>}</th>
-						<td>{row.childRon}</td>
-						<td>{row.childTsumo}</td>
-						<td>{row.dealerRon}</td>
-						<td>{row.dealerTsumo}</td>
-					</tr>
-				))
-			}
-		</tbody>
-	</table>
-</div>
+<PointsTable hasGobaiman />
 
 <h3>祝儀</h3>
 <p>ツモなら2人から同じ枚数ずつ、ロンなら放銃した人だけからもらいます。</p>
@@ -189,19 +159,3 @@ const signed = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
 	<li>流し役満は、鳴かず、捨てた牌も鳴かれていないときに成立し、アガったものとして数えます。</li>
 	<li>残った供託は1着がもらいます。同じ点数なら、先に親をした人が上です。</li>
 </ul>
-
-<h3>画面の使い方</h3>
-<ul>
-	<li>右が次に打つ人、左がその次の人です。中央の枠は、番が来ている人の側が光ります。河の少し暗い牌はツモ切りです。</li>
-	<li>名前の前の「鳥」は、まだ一度もアガっていない印です（焼き鳥）。</li>
-	<li>リーチ・ツモ・鳴き・ロンができるときは、手牌の上に枠が出ます。「リーチ」を押すと、切れる牌が金色で囲まれ、牌にマウスを置くと（スマートフォンでは1回押すと）待ちが見えます。</li>
-	<li>スマートフォンでは、牌を1回押すと選び、もう1回押すと切ります。メニューから、1回で切るようにもできます。</li>
-	<li>「北は自動」を押しておくと、引いた北を自動で抜きます。</li>
-	<li>「鳴かない」を押しておくと、その局の間はポンとカンを聞かれません（ロンは聞かれます）。</li>
-	<li>対局中に接続が切れても、開き直せば続きから打てます。切れた人の席は、観戦している人が引き継ぐこともできます。</li>
-	<li>切れた人が戻らないときは、つながっている全員が賛成すると、対局を中止できます（成績は残りません）。</li>
-	<li>対局の前に接続が切れた人は、「外す」を押すと席から外れます。押さなくても、{SEAT_KEEP_MINUTES}分たつと外れます。</li>
-</ul>
-<p class="credit">
-	牌の絵の一部は <a href="https://github.com/FluffyStuff/riichi-mahjong-tiles">riichi-mahjong-tiles</a>（CC0）を使っています。
-</p>

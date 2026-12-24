@@ -1,4 +1,8 @@
 // サーバーから届く内容の形（worker/mahjong/table.js の tableView と view.js の viewFor に合わせる）
+import type { GAMES } from '../../../worker/mahjong/limits.js';
+
+/** 打つゲーム */
+export type RuleName = keyof typeof GAMES;
 
 export interface RiverTile {
 	id: number;
@@ -7,7 +11,8 @@ export interface RiverTile {
 }
 
 export interface Meld {
-	type: 'pon' | 'minkan' | 'kakan' | 'ankan';
+	type: 'chi' | 'pon' | 'minkan' | 'kakan' | 'ankan';
+	/** 面子の牌の種類。チーなら一番小さい牌 */
 	kind: number;
 	tiles: number[];
 	/** 鳴いた牌を捨てた席と、その牌 */
@@ -22,11 +27,14 @@ export interface PlayerView {
 	drew: boolean;
 	melds: Meld[];
 	nuki: number[];
+	/** 自動で抜いた牌（季節牌か五萬） */
 	seasons: number[];
 	/** まだ一度もアガっていないか */
 	yakitori: boolean;
 	river: RiverTile[];
 	riichi: boolean;
+	/** そのリーチがラグナ立直か */
+	ragna: boolean;
 	/** 局が終わって公開された手牌 */
 	tiles?: number[];
 }
@@ -44,7 +52,7 @@ export interface OwnView {
 	actions: string[];
 	waits: Wait[];
 	furiten: boolean;
-	/** リーチできる牌の id ごとの、切った後の待ち */
+	/** リーチ（ラグナ立直も）できる牌の id ごとの、切った後の待ち */
 	riichiWaits: Record<string, Wait[]>;
 	/** 鳴きやロンの対象の牌 */
 	target: { seat: number; id: number; by: string } | null;
@@ -64,16 +72,21 @@ export interface Win {
 	from: number | null;
 	id: number | null;
 	by: string;
+	/** ポッチを何の牌としてアガったか */
 	pocchiAs: number | null;
-	/** 効果のあった季節牌の種類 */
-	seasons: number[];
 	ura: number[];
 	yaku: [string, number][];
 	yakuman: string[];
 	han: number;
 	rankName: string;
+	/** 段の名前に添える説明 */
+	note?: string;
 	points: number;
+	/** 祝儀の内訳 */
 	chips: [string, number][];
+	/** 祝儀の全体を倍にしたもの。1 つで 2 倍、2 つで 3 倍になる */
+	doubles?: string[];
+	/** 倍にした後の合計 */
 	chipTotal: number;
 	/** ロンでも 2 人からもらう祝儀（四北四華） */
 	allChips: number;
@@ -100,7 +113,7 @@ export interface ResultView {
 	busted: number[];
 	honba: number;
 	ok: boolean[];
-	/** 終わるかどうかを選べる席（最後の局でアガった親） */
+	/** 続けるかどうかを選べる親の席。最後の局なら対局を終え、その前の局なら親を流せる */
 	canStop: number | null;
 }
 
@@ -126,7 +139,7 @@ export interface PlayView {
 export interface FinalView {
 	order: number[];
 	points: number[];
-	/** 得点の内訳（worker/mahjong/final.js） */
+	/** 得点の内訳（worker/mahjong/final.js と ragna.js） */
 	parts: [string, number[]][];
 	scores: number[];
 	chips: number[];
@@ -134,6 +147,7 @@ export interface FinalView {
 
 export interface HistoryEntry extends Omit<FinalView, 'parts'> {
 	at: number;
+	rule: RuleName;
 	names: string[];
 }
 
@@ -148,7 +162,7 @@ export interface Seat {
 export type GameEvent =
 	| { type: 'season'; seat: number; id: number; chips: number }
 	| { type: 'draw' | 'riichi'; seat: number }
-	| { type: 'nuki' | 'kan' | 'pon'; seat: number; id: number }
+	| { type: 'nuki' | 'kan' | 'pon' | 'chi'; seat: number; id: number }
 	| { type: 'discard'; seat: number; id: number; riichi: boolean }
 	| { type: 'dora'; id: number }
 	| { type: 'pattern'; seat: number; name: string; chips: number; cells: number[]; place: 'river' | 'dora' }
@@ -162,6 +176,8 @@ export interface State {
 	seat: number | null;
 	seats: (Seat | null)[];
 	aborting: { by: number; agreed: number[] } | null;
+	/** 選んでいるゲーム（対局中はそのゲーム） */
+	rule: RuleName;
 	game: PlayView | { phase: 'final'; final: FinalView } | null;
 	events: GameEvent[];
 	history: HistoryEntry[];

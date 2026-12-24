@@ -1,0 +1,42 @@
+---
+// 点数の表。どちらのゲームも同じ点数で、5倍満は五等サンマだけにある
+import { RANK_NAMES, ronPoints, tsumoPoints } from '../../../worker/mahjong/score.js';
+
+interface Props {
+	hasGobaiman?: boolean;
+}
+const { hasGobaiman = false } = Astro.props;
+
+const RANK_HAN = ['', '', '', '4〜5翻', '6〜7翻', '8〜10翻', '11〜12翻', '13翻〜', '夏のみ'];
+const points = (n: number) => n.toLocaleString('ja-JP');
+const rows = RANK_NAMES.slice(0, hasGobaiman ? 9 : 8).map((name: string, rank: number) => ({
+	name,
+	han: RANK_HAN[rank],
+	childRon: points(ronPoints(rank, false)),
+	childTsumo: `${points(tsumoPoints(rank, false, false))} / ${points(tsumoPoints(rank, false, true))}`,
+	dealerRon: points(ronPoints(rank, true)),
+	dealerTsumo: points(tsumoPoints(rank, true, false)),
+}));
+---
+
+<p>符は数えません。</p>
+<div class="table-box">
+	<table>
+		<thead>
+			<tr><th></th><th>子の<br />ロン</th><th>子のツモ<br />（子 / 親）</th><th>親の<br />ロン</th><th>親のツモ<br />（1人）</th></tr>
+		</thead>
+		<tbody>
+			{
+				rows.map((row) => (
+					<tr>
+						<th>{row.name}{row.han && <small>{row.han}</small>}</th>
+						<td>{row.childRon}</td>
+						<td>{row.childTsumo}</td>
+						<td>{row.dealerRon}</td>
+						<td>{row.dealerTsumo}</td>
+					</tr>
+				))
+			}
+		</tbody>
+	</table>
+</div>

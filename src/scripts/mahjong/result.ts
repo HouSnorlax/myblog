@@ -1,8 +1,8 @@
 // 局の結果と、終局の成績
-import { SUMMER, kindName } from '../../../worker/mahjong/tiles.js';
-import { meldTiles, roundName } from './board';
+import { kindName, tileName } from '../../../worker/mahjong/tiles.js';
+import { LAST_ROUND, meldTiles, roundName } from './board';
 import { button, el, plain, redraw, signClass, signed, tile } from './dom';
-import type { FinalView, Flips, PlayView, Roll, State, Win } from './types';
+import type { FinalView, Flips, PlayView, Roll, RuleName, State, Win } from './types';
 
 /** アリスとチューリップを 1 組ずつめくって見せる間隔（秒） */
 const FLIP_SECONDS = 0.7;
@@ -54,21 +54,26 @@ export class ResultPanel {
 			if (result.type === 'draw') return [title, ...drawSections(game, nameOf)];
 			return [title, ...result.wins.map((win) => winSection(win, game, nameOf))];
 		});
-		redraw(this.#rolls, result.rolls, () => result.rolls.map((roll) => rollLine(roll, nameOf(roll.seat))));
+		redraw(this.#rolls, result.rolls, () => result.rolls.map((roll) => rollLine(roll, state.rule, nameOf(roll.seat))));
 		redraw(this.#changes, [game.points, game.chips, result.ok, state.seats], () => [changesTable(state, game)]);
 
 		const actions = pending ? [] : (game.me?.actions ?? []);
-		redraw(this.#actions, [actions, result.ok, result.rolls, pending], () => {
+		const roll = result.rolls.find((r) => !r.done);
+		const waiting = roll
+			? `${nameOf(roll.seat)}さんがサイコロを振ります`
+			: `ほかの人を待っています（${result.ok.filter(Boolean).length} / 3）`;
+		// 押せる間は、ほかの人の返事が届いてもボタンを作り直さない（作り直すと、ちょうど押していた操作が消える）
+		redraw(this.#actions, actions.length > 0 ? [game.round, actions, result.rolls.length] : waiting, () => {
 			const choice = (className: string, action: string, text: string) =>
 				button(`action ${className}`, () => this.#act(action), text);
 			if (actions.includes('roll')) return [choice('is-win', 'roll', 'サイコロを振る')];
 			if (actions.includes('ok')) {
-				const canStop = actions.includes('stop');
-				return [canStop && choice('is-pass', 'stop', 'ここで終わる'), choice('is-main', 'ok', canStop ? '続ける' : '次へ')];
+				if (!actions.includes('stop')) return [choice('is-main', 'ok', '次へ')];
+				// 最後の局なら終わるかどうか、その前の局なら親を流すかどうかを選ぶ
+				const [stop, stay] = game.round === LAST_ROUND ? ['ここで終わる', '続ける'] : ['親を流す', '連荘する'];
+				return [choice('is-pass', 'stop', stop), choice('is-main', 'ok', stay)];
 			}
-			const roll = result.rolls.find((r) => !r.done);
-			if (roll) return [el('p', 'waiting', `${nameOf(roll.seat)}さんがサイコロを振ります`)];
-			return [el('p', 'waiting', `ほかの人を待っています（${result.ok.filter(Boolean).length} / 3）`)];
+			return [el('p', 'waiting', waiting)];
 		});
 	}
 }
@@ -108,7 +113,9 @@ function winSection(win: Win, game: PlayView, nameOf: (seat: number) => string) 
 			),
 		);
 	}
-	if (win.pocchiAs !== null) section.append(el('p', 'win-note', `白ポッチを${kindName(win.pocchiAs)}としてアガり`));
+	if (win.id !== null && win.pocchiAs !== null) {
+		section.append(el('p', 'win-note', `${tileName(win.id)}を${kindName(win.pocchiAs)}としてアガり`));
+	}
 
 	const yaku =
 		win.yakuman.length > 0
@@ -118,19 +125,19 @@ function winSection(win: Win, game: PlayView, nameOf: (seat: number) => string) 
 
 	const isYakuman = win.yakuman.length > 0;
 	const rank = isYakuman ? win.rankName : win.rankName.endsWith('翻') ? `${win.han}翻` : `${win.han}翻 ${win.rankName}`;
-	const summer = !isYakuman && win.seasons.includes(SUMMER);
 	section.append(
 		el(
 			'p',
 			'win-score',
-			el('span', 'win-rank', rank, summer && el('small', '', '（夏で1つ上の段）')),
+			el('span', 'win-rank', rank, win.note && el('small', '', `（${win.note}）`)),
 			el('strong', 'win-points', `${plain(win.points)}点`),
 		),
 	);
 
 	const flipSeconds = win.flips ? 0.5 + win.flips.steps.length * FLIP_SECONDS : 0;
 	if (win.flips) section.append(flipLine(win.flips));
-	const { chipTotal, allChips } = win;
+	const { chipTotal, allChips, doubles = [] } = win;
+	const times = 1 + doubles.length;
 	const total =
 		win.from === null
 			? `2人から${chipTotal + allChips}枚ずつ`
@@ -146,6 +153,7 @@ function winSection(win: Win, game: PlayView, nameOf: (seat: number) => string) 
 			allChips > 0 && el('li', '', '四北四華', el('span', 'count', `${allChips}枚オール`)),
 			chipTotal + allChips === 0 && el('li', '', 'なし'),
 		),
+		times > 1 && chipTotal > 0 && el('p', 'win-double', `${doubles.join('・')}で${times}倍（${chipTotal / times}枚 → ${chipTotal}枚）`),
 		chipTotal + allChips > 0 && el('strong', 'win-chip-total', total),
 	);
 	chips.style.animationDelay = `${flipSeconds}s`;
@@ -192,12 +200,12 @@ function drawSections(game: PlayView, nameOf: (seat: number) => string) {
 	].filter((node): node is HTMLElement => node !== false);
 }
 
-function rollLine(roll: Roll, name: string) {
+function rollLine(roll: Roll, rule: RuleName, name: string) {
 	const last = roll.dice.length - 1;
 	return el(
 		'div',
 		'roll',
-		el('span', 'roll-reason', `出目金（${roll.reason}${roll.times > 1 ? `・${roll.times}倍` : ''}） ${name}`),
+		el('span', 'roll-reason', `${rule === 'ragna' ? 'サイコロチャンス' : '出目金'}（${roll.reason}${roll.times > 1 ? `・${roll.times}倍` : ''}） ${name}`),
 		...roll.dice.map(([a, b], i) => el('span', i === last ? 'dice is-new' : 'dice', die(a), die(b))),
 		roll.dice.length > 0 && el('strong', 'roll-chips', `${roll.chips}枚`),
 		roll.dice.length > 0 && !roll.done && el('span', 'roll-again', 'ゾロ目なのでもう1回'),
@@ -255,11 +263,18 @@ function changesTable(state: State, game: PlayView) {
 }
 
 /** 終局の成績。部屋に戻ってからも、閉じるまで出しておく */
-export function drawFinal(root: HTMLElement, final: FinalView, names: string[], close: () => void) {
+export function drawFinal(root: HTMLElement, final: FinalView, rule: RuleName, names: string[], close: () => void) {
 	const { order, points, parts, scores, chips } = final;
-	/** 1 着から順に並べた、1 項目分の行 */
+	/** 1 着から順に並べた、1 項目分の行。項目の名前は、かっこの前で折り返せるようにする */
 	const row = (className: string, label: string, values: number[], format = signed) =>
-		el('tr', className, el('th', '', label), ...order.map((seat) => el('td', signClass(values[seat]), format(values[seat]))));
+		el('tr', className, el('th', '', label.replace('（', '\u200b（')), ...order.map((seat) => el('td', signClass(values[seat]), format(values[seat]))));
+	const chipRow = row('final-chips', '祝儀', chips, (n) => `${signed(n)}枚`);
+	const partRows = parts.map(([label, values]) => row('', label, values));
+	// ラグナ麻雀では祝儀も点に直して合計に入れ、五等サンマでは別に数える
+	const rows =
+		rule === 'ragna'
+			? [chipRow, ...partRows, row('final-total', '合計（pt）', scores)]
+			: [...partRows, row('final-total', '合計', scores), chipRow];
 	root.replaceChildren(
 		el(
 			'div',
@@ -267,7 +282,7 @@ export function drawFinal(root: HTMLElement, final: FinalView, names: string[], 
 			el('h2', 'final-title', '終局'),
 			el(
 				'table',
-				'final-table',
+				rule === 'ragna' ? 'final-table is-ragna' : 'final-table',
 				el(
 					'thead',
 					'',
@@ -282,9 +297,7 @@ export function drawFinal(root: HTMLElement, final: FinalView, names: string[], 
 					'tbody',
 					'',
 					row('final-points', '持ち点', points, plain),
-					...parts.map(([label, values]) => row('', label, values)),
-					row('final-total', '合計', scores),
-					row('final-chips', '祝儀', chips, (n) => `${signed(n)}枚`),
+					...rows,
 				),
 			),
 			el('div', 'result-actions', button('action is-main', close, '部屋に戻る')),
