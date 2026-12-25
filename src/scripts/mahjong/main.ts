@@ -155,7 +155,11 @@ function settle() {
 
 	window.clearTimeout(botTimer);
 	if (state.botTurn && state.seat !== null) {
-		botTimer = window.setTimeout(() => connection.send({ type: 'next', version: state.version }), botDelay(game, state.events));
+		const next = () => {
+			// 待つ間に新しい状態が届いたら、送らない（番号の古い合図には、返事が来ない）
+			if (current === state) connection.request({ type: 'next', version: state.version });
+		};
+		botTimer = window.setTimeout(next, botDelay(game, state.events));
 		return;
 	}
 	const action = autoAction(state);
@@ -172,7 +176,7 @@ function botDelay({ result }: PlayView, events: GameEvent[]) {
 
 function act(action: string) {
 	if (!current || pending) return;
-	pending = connection.send({ type: 'act', version: current.version, action });
+	pending = connection.request({ type: 'act', version: current.version, action });
 	if (resultPanel.isOpen) resultPanel.render(current, pending);
 }
 

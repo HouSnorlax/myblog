@@ -4,7 +4,8 @@ import type { State } from './types';
 const API = '/api/mahjong';
 /** 接続を保っていることを知らせる間隔。サーバーは、しばらく届かないと切れたものとして扱う */
 const PING_MS = 20_000;
-const PONG_TIMEOUT_MS = 6_000;
+/** 返事を待つ時間。これを過ぎたら、つなぎ直す */
+const REPLY_TIMEOUT_MS = 6_000;
 const MAX_RETRY_MS = 8_000;
 
 // サーバーから切られた理由（worker/mahjong/room.js）
@@ -66,6 +67,7 @@ export class Connection {
 	#retryTimer = 0;
 	#pingTimer = 0;
 	#pongTimer = 0;
+	#replyTimer = 0;
 	#stopped = true;
 
 	constructor(handlers: Handlers) {
@@ -93,6 +95,17 @@ export class Connection {
 		return true;
 	}
 
+	/**
+	 * 対局を進める操作を送る。必ず新しい状態か断った理由が届くので、来なければ途中で失われたものとして、つなぎ直す。
+	 * これがないと、つながって見えるまま対局が止まる（ping には、部屋に届く前に自動で返事が来るので、気づけない）
+	 */
+	request(message: object) {
+		if (!this.send(message)) return false;
+		window.clearTimeout(this.#replyTimer);
+		this.#replyTimer = window.setTimeout(() => this.#closed(0), REPLY_TIMEOUT_MS);
+		return true;
+	}
+
 	/** 画面に戻ってきたときなど。切れていればすぐつなぎ直し、つながっていれば本当に生きているか確かめる */
 	#hurry() {
 		if (this.#stopped) return;
@@ -114,6 +127,7 @@ export class Connection {
 			if (socket !== this.#socket) return;
 			window.clearTimeout(this.#pongTimer);
 			if (event.data === 'pong') return;
+			window.clearTimeout(this.#replyTimer);
 			const message = JSON.parse(event.data);
 			if (message.type === 'refused') {
 				this.#handlers.onRefused(message.reason);
@@ -138,13 +152,14 @@ export class Connection {
 		this.#socket?.send('ping');
 		window.clearTimeout(this.#pongTimer);
 		// 返事がなければ、切れたことに気づいていないだけなので、つなぎ直す
-		this.#pongTimer = window.setTimeout(() => this.#closed(0), PONG_TIMEOUT_MS);
+		this.#pongTimer = window.setTimeout(() => this.#closed(0), REPLY_TIMEOUT_MS);
 	}
 
 	/** 今の接続を手放す（切れた知らせが後から届いても無視する） */
 	#drop() {
 		window.clearTimeout(this.#retryTimer);
 		window.clearTimeout(this.#pongTimer);
+		window.clearTimeout(this.#replyTimer);
 		window.clearInterval(this.#pingTimer);
 		this.#retryTimer = 0;
 		const socket = this.#socket;
