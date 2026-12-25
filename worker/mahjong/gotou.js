@@ -35,7 +35,7 @@ export const gotou = {
 	isBust: (points) => points <= 0,
 	// 連荘は親がアガったときだけ。最後の局だけ、続けるかどうかを選べる
 	tenpaiStays: false,
-	leaveFrom: 5,
+	lastRound: 5,
 	hasRiverPlay: true,
 	hasYakitori: true,
 	evaluate: (ctx) => bestScore(ctx, gotou, toScore),

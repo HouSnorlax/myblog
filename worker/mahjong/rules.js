@@ -16,7 +16,7 @@ import { ragna } from './ragna.js';
  * @property {{ ron: number, tsumo: number }} honba 1 本場の点（ツモは 1 人分）
  * @property {(points: number) => boolean} isBust 飛びになる持ち点か
  * @property {boolean} tenpaiStays 流局で親がテンパイしていれば、親を続けるか（空テンでもよい）
- * @property {number} leaveFrom この局から後は、親が続けるかどうかを選べる（0 が東 1 局、5 が南 3 局）
+ * @property {number} lastRound 最後の局（0 が東 1 局、5 が南 3 局）
  * @property {boolean} hasRiverPlay 河遊びがあるか
  * @property {boolean} hasYakitori 焼き鳥があるか
  * @property {(ctx: import('./yaku.js').WinContext) => import('./score.js').Score | null} evaluate 役がなければ null

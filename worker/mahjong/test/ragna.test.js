@@ -433,30 +433,32 @@ test('1本場は、ロンなら1000点、ツモなら500点ずつ', () => {
 	assert.equal(ronBySeat1(READY, { setUp }).win.points, 2000 + 3000);
 });
 
-test('南場の親は、続けずに親を流せる。次の局は0本場になる', () => {
-	const winIn = (round) => tsumoAfterRiichi({}, { setUp: (game) => Object.assign(game, { round, honba: 2 }) }).game;
-	const game = winIn(3);
-	assert.deepEqual([legalActions(game, 0), legalActions(game, 1)], [['ok', 'stop'], ['ok']]);
-	const stay = structuredClone(game);
-	play(game, 0, 'stop');
-	for (const seat of [1, 2]) play(game, seat, 'ok');
-	assert.deepEqual([game.round, game.honba, game.final], [4, 0, null]);
-	confirmAll(stay);
-	assert.deepEqual([stay.round, stay.honba], [3, 3]);
-	assert.deepEqual(legalActions(winIn(0), 0), ['ok'], '東場では流せない');
+test('東風戦なので、東3局で終わる', () => {
+	/** その局で席 0 がアガり、全員が次へ進んだところ */
+	const after = (round) => {
+		const { game } = tsumoAfterRiichi({}, { setUp: (game) => Object.assign(game, { round, honba: 2 }) });
+		assert.deepEqual(legalActions(game, 0), ['ok'], '続けるかどうかは選べない');
+		confirmAll(game);
+		return game;
+	};
+	const [dealer, child, last] = [0, 1, 2].map(after);
+	assert.deepEqual([dealer.round, dealer.honba, dealer.final], [0, 3, null]);
+	assert.deepEqual([child.round, child.honba, child.final], [2, 0, null]);
+	assert.ok(last.final);
+	assert.ok(after(4).final, '東風戦に変える前に南場まで進んでいた対局は、その局で終わる');
 });
 
 test('最後の局では、親はテンパイで流局しても終わりにできる', () => {
 	const finish = (action) => {
 		const { game } = newGame({ hands: [IDLE1, IDLE2, READY], draws: '9p' });
-		game.round = 5;
+		game.round = 2;
 		exhaust(game);
 		for (const seat of [0, 1]) play(game, seat, 'ok');
 		return play(game, 2, action);
 	};
 	assert.ok(finish('stop').final);
 	const next = finish('ok');
-	assert.deepEqual([next.final, next.round, next.honba], [null, 5, 1]);
+	assert.deepEqual([next.final, next.round, next.honba], [null, 2, 1]);
 });
 
 test('0点は続行し、0点を下回ったら終わる', () => {
@@ -483,7 +485,7 @@ test('終局は順位点と祝儀（1枚50pt）。2着が5万点に届いてい�
 
 	// 残った供託は 1 着がもらう
 	const { game } = newGame({ hands: [IDLE1, IDLE2, '19m147p147s12367z'], draws: '9p' });
-	Object.assign(game, { round: 5, points: [60000, 40000, 25000], sticks: 10, chips: [3, -1, -2] });
+	Object.assign(game, { round: 2, points: [60000, 40000, 25000], sticks: 10, chips: [3, -1, -2] });
 	exhaust(game);
 	confirmAll(game);
 	assert.deepEqual([game.final.points, game.final.scores], [[70000, 40000, 25000], [6150, -2050, -4100]]);

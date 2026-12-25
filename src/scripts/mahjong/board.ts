@@ -22,9 +22,7 @@ const CALLED: Record<string, string> = { discard: '捨て牌', nuki: '抜いた�
 /** 河がこの枚数を超えたら 4 段目になる（1 段は 6 枚） */
 const THREE_ROWS = 18;
 
-/** 南3局。round は 0 から数える */
-export const LAST_ROUND = 5;
-
+/** 局の名前。round は 0（東1局）から数える */
 export const roundName = (round: number) => `${round < 3 ? '東' : '南'}${(round % 3) + 1}局`;
 
 /** 画面の並び。右が次にツモる人（下家）、左がその次の人（上家） */
@@ -531,13 +529,13 @@ function patternCells(events: GameEvent[], place: 'river' | 'dora', seat?: numbe
 	return events.flatMap((e) => (e.type === 'pattern' && e.place === place && (seat === undefined || e.seat === seat) ? e.cells : []));
 }
 
-/** 面子の長さが、牌の幅の何枚分か。横向きの牌は 1 枚と 3 分の 1 */
+/** 面子の長さが、牌の幅の何枚分か。横向きの牌は 1 枚と 3 分の 1 で、加槓した牌はその上に重なる */
 function meldLength({ type, tiles }: Meld) {
-	const sideways = { chi: 1, pon: 1, minkan: 1, kakan: 2, ankan: 0 }[type];
-	return tiles.length + sideways / 3;
+	if (type === 'ankan') return tiles.length;
+	return (type === 'kakan' ? 3 : tiles.length) + 1 / 3;
 }
 
-/** 鳴いた面子と槓。横向きの牌は、左端なら上家から、右端なら下家から鳴いたもの */
+/** 鳴いた面子と槓。横向きの牌は、左端なら上家から、右端なら下家から鳴いたもの。加槓した牌は、その上に重ねる */
 export function meldTiles(meld: Meld, seat: number, dora: number[]) {
 	const node = el('span', 'meld');
 	if (meld.type === 'ankan') {
@@ -546,10 +544,11 @@ export function meldTiles(meld: Meld, seat: number, dora: number[]) {
 	}
 	const added = meld.type === 'kakan' ? meld.tiles.at(-1) : undefined;
 	const own = meld.tiles.filter((id) => id !== meld.called && id !== added).map((id) => tile(id, doraClass(id, dora)));
-	const called = [meld.called, added]
+	const sideways = [meld.called, added]
 		.filter((id) => id !== undefined)
 		.map((id) => tile(id, `is-sideways ${doraClass(id, dora)}`));
-	node.append(...(meld.from === (seat + 2) % 3 ? [...called, ...own] : [...own, ...called]));
+	const called = el('span', 'meld-called', ...sideways);
+	node.append(...(meld.from === (seat + 2) % 3 ? [called, ...own] : [...own, called]));
 	return node;
 }
 

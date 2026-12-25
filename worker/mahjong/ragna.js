@@ -54,9 +54,10 @@ export const ragna = {
 	ragnaRiichiPoints: RAGNA_RIICHI_POINTS,
 	honba: { ron: 1000, tsumo: 500 },
 	isBust: (points) => points < 0,
-	// 親はテンパイしていれば続ける。南場では、続けずに親を流せる（最後の局なら、そこで終わる）
+	// 親はテンパイしていれば続ける
 	tenpaiStays: true,
-	leaveFrom: 3,
+	// 東風戦
+	lastRound: 2,
 	hasRiverPlay: false,
 	hasYakitori: false,
 	evaluate: (ctx) => bestScore(ctx, ragna, toScore),

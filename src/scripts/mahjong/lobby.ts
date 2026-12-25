@@ -5,8 +5,8 @@ import type { HistoryEntry, RuleName, Seat, State } from './types';
 
 const RULES = Object.keys(GAMES) as RuleName[];
 const GAME_NOTES: Record<RuleName, string> = {
-	gotou: '35,000点持ち\n季節牌・河遊び',
-	ragna: '45,000点持ち\nチー・ラグナ立直',
+	gotou: '東南戦\n35,000点持ち\n季節牌・河遊び',
+	ragna: '東風戦\n45,000点持ち\nチー・ラグナ立直',
 };
 
 const dateFormat = new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });

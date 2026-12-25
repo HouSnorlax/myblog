@@ -563,7 +563,7 @@ body[data-screen='lobby'] .screen-lobby {
 /* 一般的な麻雀のゲームと同じ並び。中央の表示を 3 人の河が囲み、相手の牌はその人から見た向きに回す。
    向かいの席は空けて、その分だけ牌を大きくする。
    寸法はどれも河の牌の幅（--tile）から決まり、--tile は画面の大きさだけで決まる。4 段目の河や鳴いた牌の場所も
-   初めから空けておくので、対局中に何が増えても、卓の大きさや位置は動かない */
+   （加槓した牌を重ねる分も）初めから空けておくので、対局中に何が増えても、卓の大きさや位置は動かない */
 .board {
 	/* ノッチなどで隠れる画面では、その分の余白を空ける */
 	--pad-left: max(8px, env(safe-area-inset-left));
@@ -573,12 +573,14 @@ body[data-screen='lobby'] .screen-lobby {
 	--room-w: calc(100vw - var(--pad-left) - var(--pad-right));
 	--room-h: calc(100 * var(--vh) - var(--gap) - var(--pad-bottom));
 	/* 割る数は、下の列と段に必要な幅と高さが、河の牌の何枚分かの合計 */
-	--tile: min((var(--room-w) - 58px) / 23.3, (var(--room-h) - 26px) / 14, 78px);
+	--tile: min((var(--room-w) - 58px) / 24.3, (var(--room-h) - 26px) / 14, 78px);
 	--hand-tile: min((var(--room-w) - 42px) / 14.3, var(--tile) * 1.57, 110px);
 	--board-tile: var(--tile);
 	/* 相手の伏せた手牌と、鳴いた牌などの幅 */
 	--closed: calc(var(--board-tile) * 0.5);
 	--open: calc(var(--board-tile) * 0.74);
+	/* 相手の鳴いた牌の 1 段の高さ。加槓した牌を重ねられるよう、横向きの牌 2 枚分にする */
+	--meld-row: calc(var(--open) * 2.1);
 	/* 相手の手牌や鳴いた牌を並べる長さ */
 	--rack: calc(14.2 * var(--closed) + 14px);
 	/* 河の 1 段（6 枚）の長さと、4 段分の奥行き。中央の表示の一辺は 1 段の長さと同じ */
@@ -587,7 +589,7 @@ body[data-screen='lobby'] .screen-lobby {
 	/* 相手の名前の欄と、自分の設定の欄の高さ */
 	--plate: 3rem;
 	--bar: 32px;
-	--side: minmax(0, calc(4.4 * var(--board-tile)));
+	--side: minmax(0, calc(4.9 * var(--board-tile) + 12px));
 	grid-template:
 		'. pond-l center pond-r .' var(--span)
 		'. waits river . .' minmax(0, 1fr)
@@ -1001,24 +1003,31 @@ body[data-rule='ragna'] .points {
 	gap: 1px;
 }
 
-/* 最初に鳴いた牌を右端に置き、左へ足していく。入りきらなければ河の側に段を増やす */
+/* 最初に鳴いた牌を右端に置き、左へ足していく */
 .melds {
-	flex-flow: row-reverse wrap-reverse;
+	flex-direction: row-reverse;
 	align-items: flex-end;
 	gap: 4px 8px;
 }
 
+/* 横に向けた牌。回した後の幅と高さに合わせて、場所を取る */
 .meld .is-sideways {
-	margin: 0 calc(var(--w) * 0.1667);
-	transform: translateY(calc(var(--w) * 0.1667)) rotate(90deg);
+	margin: calc(var(--w) * -0.1667) calc(var(--w) * 0.1667);
+	transform: rotate(90deg);
+}
+
+/* 鳴いた牌の上に、加槓した牌を重ねる */
+.meld-called {
+	display: flex;
+	flex-direction: column-reverse;
+	gap: calc(var(--tile) * 0.07);
 }
 
 /* 相手が 3 回以上鳴いたら、1 列に入る大きさまで縮める（段を増やすと、河や中央の表示に重なる）。
    --melds は面子の数、--length はその長さが牌の幅の何枚分か（board.ts が入れる） */
 .rack .melds {
 	--tile: min(var(--open), (var(--rack) + 8px - 11px * var(--melds, 1)) / var(--length, 1));
-	flex-wrap: nowrap;
-	height: calc(var(--open) * 1.42);
+	height: var(--meld-row);
 }
 
 @media (orientation: landscape) {
@@ -1055,12 +1064,17 @@ body[data-rule='ragna'] .points {
 	}
 }
 
-/* 横に長い画面では、段を増やしても河に届かないので縮めない */
-@media (orientation: landscape) and (min-aspect-ratio: 11/6) and (min-height: 481px), (min-aspect-ratio: 2/1) {
+/* 横に長い画面では、河の側に段を増やしても河に届かないので縮めない。加槓しても上の段が動かないよう、
+   どの段も同じ高さにする */
+@media (min-aspect-ratio: 49/25) {
 	.rack .melds {
 		--tile: var(--open);
 		flex-wrap: wrap-reverse;
 		height: auto;
+	}
+
+	.rack .meld {
+		height: var(--meld-row);
 	}
 }
 
@@ -1167,12 +1181,14 @@ body[data-rule='ragna'] .points {
 	min-height: calc(var(--tile) * 1.42);
 }
 
-/* 手牌の右端。この大きさなら、鳴いて短くなった分（3 枚分）の幅に必ず収まる */
+/* 手牌の右端。この大きさなら、鳴いて短くなった分（3 枚分）の幅に必ず収まる。
+   加槓した牌を重ねても手牌の段が高くならないよう、高さは決めておく */
 .board > .melds {
 	--tile: calc(var(--hand-tile) * 0.66);
 	z-index: 1;
 	grid-area: hand;
 	align-self: end;
+	height: calc(var(--hand-tile) * 1.4);
 	padding-bottom: calc(var(--tile) * 0.1);
 	pointer-events: none;
 }
@@ -1442,14 +1458,14 @@ body[data-rule='ragna'] .points {
 		--hand-tile: min((var(--room-w) - 42px) / 14.3, 76px);
 		--tile: min(
 			(var(--room-w) - 26px) / 17.6,
-			(var(--room-h) - 112px - 1.4 * var(--hand-tile)) / 14.6,
+			(var(--room-h) - 112px - 1.4 * var(--hand-tile)) / 15.1,
 			78px
 		);
 		--plate: 1.6rem;
 		--rack: calc(var(--pond) + var(--span) / 2 + var(--gap) - 4px);
 		--own-pond: var(--pond);
 		grid-template:
-			'sides sides sides' calc(var(--plate) + 12px + 2.76 * var(--board-tile))
+			'sides sides sides' calc(var(--plate) + 12px + 3.26 * var(--board-tile))
 			'pond-l center pond-r' var(--span)
 			'waits river extras' var(--own-pond)
 			'bar bar bar' minmax(var(--bar), 1fr)
@@ -1476,10 +1492,6 @@ body[data-rule='ragna'] .points {
 
 	.rack {
 		flex-direction: column-reverse;
-	}
-
-	.rack .melds {
-		align-items: flex-start;
 	}
 
 	.waits {
@@ -1637,14 +1649,14 @@ body[data-rule='ragna'] .points {
 		--pad-right: 6px;
 		/* 7 枚ずつ 2 段に並べる */
 		--hand-tile: min((var(--room-w) - 30px) / 7, 7.4 * var(--vh));
-		--tile: min((var(--room-w) - 18px) / 14.64, (var(--room-h) - 85px - 2.8 * var(--hand-tile)) / 14.35);
+		--tile: min((var(--room-w) - 18px) / 14.64, (var(--room-h) - 85px - 2.8 * var(--hand-tile)) / 14.8);
 		--closed: calc(var(--board-tile) * 0.42);
 		--open: calc(var(--board-tile) * 0.7);
 		--pond: calc(4.32 * var(--board-tile));
 		--own-pond: calc(5.8 * var(--board-tile));
 		--plate: 1.25rem;
 		grid-template-rows:
-			calc(var(--plate) + 6px + 2.6 * var(--board-tile)) var(--span) var(--own-pond) minmax(var(--bar), 1fr)
+			calc(var(--plate) + 6px + 3.05 * var(--board-tile)) var(--span) var(--own-pond) minmax(var(--bar), 1fr)
 			auto;
 	}
 
@@ -1656,10 +1668,10 @@ body[data-rule='ragna'] .points {
 		transform: rotate(-90deg) translateY(-100%) translateX(calc(var(--span) * -0.1275)) scale(var(--shrink));
 	}
 
-	/* 手牌の横には空きがないので、河の右に置く */
+	/* 手牌の 2 段目の右端。卓の幅に 1 列で収まる大きさまで縮める */
 	.board > .melds {
-		--tile: var(--open);
-		grid-area: extras;
+		--row: calc(2 * var(--pond) + var(--span) + 2 * var(--gap));
+		--tile: min(var(--hand-tile) * 0.62, (var(--row) + 8px - 11px * var(--melds, 1)) / var(--length, 1));
 	}
 
 	.hand-area {
@@ -1701,6 +1713,8 @@ body[data-rule='ragna'] .points {
 		--tile: min((var(--room-w) - 58px) / 23.3, (var(--room-h) - 18px) / 13.05);
 		--hand-tile: min((var(--room-w) - 42px) / 14.3, var(--tile) * 1.95);
 		--closed: calc(var(--board-tile) * 0.45);
+		/* 槓子が 2 つ並ぶ長さ */
+		--rack: calc(var(--board-tile) * 6.5 + 14px);
 		--plate: 2.4rem;
 		/* 横には余裕があるので、相手の手牌を画面の端に寄せる */
 		--side: minmax(0, 1fr);

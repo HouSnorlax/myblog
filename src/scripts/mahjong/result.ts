@@ -1,6 +1,6 @@
 // 局の結果と、終局の成績
 import { kindName, tileName } from '../../../worker/mahjong/tiles.js';
-import { LAST_ROUND, meldTiles, roundName } from './board';
+import { meldTiles, roundName } from './board';
 import { button, el, plain, redraw, signClass, signed, tile } from './dom';
 import type { FinalView, Flips, PlayView, Roll, RuleName, State, Win } from './types';
 
@@ -71,9 +71,8 @@ export class ResultPanel {
 			if (actions.includes('roll')) return [choice('is-win', 'roll', 'サイコロを振る')];
 			if (actions.includes('ok')) {
 				if (!actions.includes('stop')) return [choice('is-main', 'ok', '次へ')];
-				// 最後の局なら終わるかどうか、その前の局なら親を流すかどうかを選ぶ
-				const [stop, stay] = game.round === LAST_ROUND ? ['ここで終わる', '続ける'] : ['親を流す', '連荘する'];
-				return [choice('is-pass', 'stop', stop), choice('is-main', 'ok', stay)];
+				// 最後の局で親が続けられるとき
+				return [choice('is-pass', 'stop', 'ここで終わる'), choice('is-main', 'ok', '続ける')];
 			}
 			return [el('p', 'waiting', waiting)];
 		});

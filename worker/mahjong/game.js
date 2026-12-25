@@ -29,8 +29,6 @@ import { indicatorsOf, remainingOf, supply, uraIndicatorsOf } from './wall.js';
 
 export const SEATS = [0, 1, 2];
 const RIICHI_POINTS = 1000;
-/** 南3局。局は 0 から数える */
-export const LAST_ROUND = 5;
 const NOTEN_POINTS = 2000;
 const MAX_KANS = 4;
 
@@ -871,6 +869,9 @@ const dealerStays = (game, { wins, tenpai }) =>
 
 const isAnyoneBust = (game) => game.points.some(ruleOf(game).isBust);
 
+/** 最後の局か。東風戦に変える前に南場へ進んでいた対局も、その局で終わる */
+const isLastRound = (game) => game.round >= ruleOf(game).lastRound;
+
 function finishResult(game, result) {
 	const { hand } = game;
 	hand.state = 'done';
@@ -879,13 +880,13 @@ function finishResult(game, result) {
 		game.points[seat] += result.pointDeltas[seat];
 		game.chips[seat] += result.chipDeltas[seat];
 	});
-	const canStop = game.round >= ruleOf(game).leaveFrom && dealerStays(game, result) && !isAnyoneBust(game);
+	const canStop = isLastRound(game) && dealerStays(game, result) && !isAnyoneBust(game);
 	game.result = {
 		busted: [],
 		...result,
 		honba: game.honba,
 		ok: SEATS.map(() => false),
-		/** 続けられる親が、続けずに終えるかどうかを選べるとき、その席。最後の局なら対局が終わり、その前なら親が流れる */
+		/** 最後の局で親が続けられるとき、その席。続けるか、対局を終えるかを選べる */
 		canStop: canStop ? dealerOf(game) : null,
 		stop: false,
 	};
@@ -918,16 +919,16 @@ function nextHand(game, random) {
 	// 結果を見ている間は変えない（画面の「鳥」の印が消えて、名前の位置が動かないように）
 	for (const { seat } of result.wins) game.yakitori[seat] = false;
 	const stays = dealerStays(game, result) && !result.stop;
-	if (isAnyoneBust(game) || (game.round === LAST_ROUND && !stays)) {
+	if (isAnyoneBust(game) || (isLastRound(game) && !stays)) {
 		endGame(game);
 		return;
 	}
 	if (stays) {
 		game.honba++;
 	} else {
-		// 流局で親が移るときは本場が増える。アガりの後と、親が自分で流したときは 0 に戻る
+		// 流局で親が移るときは本場が増える。アガりの後は 0 に戻る
 		game.round++;
-		game.honba = result.wins.length > 0 || result.stop ? 0 : game.honba + 1;
+		game.honba = result.wins.length > 0 ? 0 : game.honba + 1;
 	}
 	deal(game, random);
 }

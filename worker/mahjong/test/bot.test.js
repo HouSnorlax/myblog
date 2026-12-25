@@ -122,11 +122,13 @@ for (const [rule, name] of Object.entries(GAMES)) {
 
 	test(`BOTの選ぶ操作は、見えていない牌（山とほかの人の手牌）では変わらない（${name}）`, () => {
 		let count = 0;
-		playAll(rule, 7, (game, seat, action) => {
-			if (game.result || ++count % 5 > 0) return;
-			assert.equal(choose(shuffleHidden(game, seat, seeded(count)), seat), action);
-		});
-		assert.ok(count > 100);
+		for (const seed of [7, 8, 9]) {
+			playAll(rule, seed, (game, seat, action) => {
+				if (game.result || ++count % 5 > 0) return;
+				assert.equal(choose(shuffleHidden(game, seat, seeded(count)), seat), action);
+			});
+		}
+		assert.ok(count > 200);
 	});
 }
 

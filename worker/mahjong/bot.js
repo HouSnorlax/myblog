@@ -20,7 +20,7 @@ import {
 	numberOf,
 	suitOf,
 } from './tiles.js';
-import { LAST_ROUND, bannedAfterCall } from './game.js';
+import { bannedAfterCall } from './game.js';
 import { countKinds, isOpen } from './hand.js';
 import { orphansShanten, pairsShanten, standardShanten } from './shanten.js';
 
@@ -63,9 +63,8 @@ export function chooseAction(view, rule) {
 	return actions.includes('pass') ? chooseCall(situation) : chooseTurn(situation);
 }
 
-/** 最後の局なら、トップのときだけ終わりにする。その前の局では、親を流さない */
-const wantsToStop = ({ round, points, me }) =>
-	round === LAST_ROUND && points.every((n, seat) => seat === me.seat || n < points[me.seat]);
+/** 最後の局で続けられるときは、トップなら終わりにする */
+const wantsToStop = ({ points, me }) => points.every((n, seat) => seat === me.seat || n < points[me.seat]);
 
 /** @returns {Situation} */
 function lookAround(view, rule) {

@@ -113,7 +113,7 @@ export interface ResultView {
 	busted: number[];
 	honba: number;
 	ok: boolean[];
-	/** 続けるかどうかを選べる親の席。最後の局なら対局を終え、その前の局なら親を流せる */
+	/** 最後の局で、続けるか対局を終えるかを選べる親の席 */
 	canStop: number | null;
 }
 
