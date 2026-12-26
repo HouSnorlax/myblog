@@ -1,8 +1,19 @@
 // 対局の状態から、1 人の画面に送る内容を作る。
 // ほかの人の手牌と山は決して含めない（含めるのは枚数だけ）。返事を待っている相手が誰かも伝えない
 
-import { SEATS, currentWaits, dealerOf, isFuriten, legalActions, seatWindOf, waitsAfterDiscard } from './game.js';
-import { KIND_COUNT, kindOf } from './tiles.js';
+import {
+	choicesOf,
+	currentWaits,
+	dealerOf,
+	isFuriten,
+	legalActions,
+	seatWindOf,
+	seatsOf,
+	waitsAfterDiscard,
+} from './game.js';
+import { countKinds } from './hand.js';
+import { ruleOf } from './rules.js';
+import { sortTiles } from './tiles.js';
 import { indicatorsOf, remainingOf } from './wall.js';
 
 /**
@@ -22,9 +33,13 @@ export function viewFor(game, seat) {
 		chips: game.chips,
 		remaining: remainingOf(hand),
 		indicators: indicatorsOf(hand),
+		/** 麻雀jewel で使っている宝石 */
+		jewels: game.jewels,
 		turn: hand.turn,
 		last: hand.last,
-		players: SEATS.map((s) => {
+		/** アガりの内容を選んでいる席（カーネリアン） */
+		choosing: hand.state === 'choose' ? hand.choices.filter((c) => c.outcomes.length > 1).map((c) => c.seat) : [],
+		players: seatsOf(game).map((s) => {
 			const player = hand.players[s];
 			return {
 				wind: seatWindOf(game, s),
@@ -37,8 +52,9 @@ export function viewFor(game, seat) {
 				river: player.river,
 				riichi: player.riichi > 0 || hand.declaring === s,
 				ragna: Boolean(player.ragna),
-				// 手牌を見せるのは、アガった人と、流局でテンパイしていた人だけ
-				...(isRevealed(result, s) ? { tiles: player.tiles } : {}),
+				open: Boolean(player.open),
+				twin: Boolean(player.twin),
+				...(isRevealed(hand, result, s) ? { tiles: revealedTiles(player, result, s) } : {}),
 			};
 		}),
 		me: seat === null ? null : ownView(game, seat),
@@ -46,12 +62,22 @@ export function viewFor(game, seat) {
 	};
 }
 
-const isRevealed = (result, seat) =>
-	Boolean(result && (result.wins.some((win) => win.seat === seat && win.by !== 'nagashi') || result.tenpai?.[seat]));
+/** オープン立直が通った人か */
+const isOpenHand = (player) => Boolean(player.open) && player.riichi > 0;
+
+/** 手牌を見せるのは、アガった人、流局でテンパイしていた人、九種九牌の人と、オープン立直が通った人だけ */
+function isRevealed(hand, result, seat) {
+	if (isOpenHand(hand.players[seat])) return true;
+	if (!result) return hand.state === 'choose' && hand.choices.some((c) => c.seat === seat);
+	return result.wins.some((win) => win.seat === seat && win.by !== 'nagashi') || Boolean(result.tenpai?.[seat]) || result.by === seat;
+}
+
+/** 公開する手牌。九種九牌では、ツモった牌も 9 種類に数えているので入れる */
+const revealedTiles = ({ tiles, drawn }, result, seat) => (result?.by === seat ? sortTiles([...tiles, drawn]) : tiles);
 
 function resultView(result) {
-	const { type, wins, tenpai, pointDeltas, chipDeltas, rolls, busted, honba, ok, canStop } = result;
-	return { type, wins, tenpai, pointDeltas, chipDeltas, rolls, busted, honba, ok, canStop };
+	const { type, reason, by, wins, tenpai, pointDeltas, chipDeltas, rolls, busted, honba, ok, canStop, stopEnds } = result;
+	return { type, reason, by, wins, tenpai, pointDeltas, chipDeltas, rolls, busted, honba, ok, canStop, stopEnds };
 }
 
 function ownView(game, seat) {
@@ -67,9 +93,8 @@ function ownView(game, seat) {
 	/** リーチできる牌ごとの、切った後の待ち */
 	const riichiWaits = {};
 	for (const action of actions) {
-		if (!action.startsWith('riichi:')) continue;
-		const id = Number(action.slice('riichi:'.length));
-		riichiWaits[id] = withLeft(waitsAfterDiscard(game, seat, id));
+		const [name, id] = action.split(':');
+		if (Object.hasOwn(ruleOf(game).riichiKinds, name)) riichiWaits[id] ??= withLeft(waitsAfterDiscard(game, seat, Number(id)));
 	}
 	const { call } = hand;
 	return {
@@ -82,6 +107,8 @@ function ownView(game, seat) {
 		riichiWaits,
 		// 鳴きやロンができるときだけ、その牌を伝える
 		target: call && actions.length > 0 && !game.result ? { seat: call.seat, id: call.id, by: call.by } : null,
+		/** アガりの内容を選ぶときの、選び方ごとの点数と祝儀 */
+		choices: choicesOf(game, seat),
 	};
 }
 
@@ -89,13 +116,11 @@ function ownView(game, seat) {
 function countSeen(game, seat) {
 	const { hand } = game;
 	const own = hand.players[seat];
-	const ids = [
+	return countKinds([
 		...own.tiles,
 		...(own.drawn === null ? [] : [own.drawn]),
 		...indicatorsOf(hand),
 		...hand.players.flatMap((p) => [...p.river.map((t) => t.id), ...p.melds.flatMap((m) => m.tiles), ...p.nuki]),
-	];
-	const seen = new Array(KIND_COUNT).fill(0);
-	for (const id of ids) seen[kindOf(id)]++;
-	return seen;
+		...hand.players.flatMap((p, s) => (s !== seat && isOpenHand(p) ? p.tiles : [])),
+	]);
 }

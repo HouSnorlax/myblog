@@ -1,14 +1,16 @@
 ---
-// 友人どうしで打つ三人麻雀（五等サンマとラグナ麻雀）の部屋。パスワードを知っている人だけが入れる。
+// 友人どうしで打つ麻雀（五等サンマ・ラグナ麻雀・麻雀jewel）の部屋。パスワードを知っている人だけが入れる。
 // ブログのどこからもリンクせず、検索結果とサイトマップにも載せない（astro.config.mjs の sitemap の filter）。
 // 対局の進行と判定はサーバー（worker/mahjong/）が行い、ここは表示と操作だけを受け持つ
 import GotouRules from '../components/mahjong/GotouRules.astro';
 import Guide from '../components/mahjong/Guide.astro';
+import JewelRules from '../components/mahjong/JewelRules.astro';
 import RagnaRules from '../components/mahjong/RagnaRules.astro';
 import { GAMES, NAME_MAX, PASSWORD_MAX } from '../../worker/mahjong/limits.js';
 import '../styles/mahjong.css';
+import '../styles/mahjong-four.css';
 
-const title = '三人麻雀の部屋';
+const title = '麻雀の部屋';
 // iOS 15 以前の Safari は、'self' だけでは WebSocket をつながせない
 if (Astro.site) Astro.csp?.insertDirective(`connect-src wss://${Astro.site.host}`);
 ---
@@ -110,6 +112,7 @@ if (Astro.site) Astro.csp?.insertDirective(`connect-src wss://${Astro.site.host}
 				</div>
 				<div data-rules-text="gotou"><GotouRules /></div>
 				<div data-rules-text="ragna" hidden><RagnaRules /></div>
+				<div data-rules-text="jewel" hidden><JewelRules /></div>
 				<Guide />
 				<div class="rules-close"><button class="action is-main" type="button" data-close>閉じる</button></div>
 			</div>

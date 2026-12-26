@@ -2,9 +2,10 @@
 // 通信と保存は worker/mahjong/room.js の仕事で、ここは状態（table）を書き換えるだけ
 
 import { chooseAction } from './bot.js';
-import { SEATS, act, advance, createGame, legalActions } from './game.js';
+import { act, advance, createGame, legalActions } from './game.js';
 import { GAMES, SEAT_KEEP_MINUTES } from './limits.js';
 import { ruleOf } from './rules.js';
+import { JEWEL_OPTIONS, isJewelChoice } from './tiles.js';
 import { viewFor } from './view.js';
 
 /** 残しておく成績の数（ゲームごと） */
@@ -22,6 +23,9 @@ const SEAT_KEEP_MS = SEAT_KEEP_MINUTES * 60 * 1000;
  * @property {boolean} [bot] 人ではなく BOT か。BOT は接続を持たないが、いつも席にいて、準備もできているものとして扱う
  */
 
+/** 選んでいる宝石がまだないときのもの（色ごとに、最初の選択肢） */
+const FIRST_JEWELS = { m: JEWEL_OPTIONS.m[0], p: JEWEL_OPTIONS.p[0], s: JEWEL_OPTIONS.s[0] };
+
 export function createTable() {
 	return {
 		/** 状態が変わるたびに増える番号 */
@@ -30,12 +34,14 @@ export function createTable() {
 		 * 席ごとの、今の選択肢が出たときの番号（since）。それより前の画面からの操作は断る。
 		 * ほかの人の返事などで version だけが進んだときは、前の画面からの操作も受け付ける
 		 */
-		offers: SEATS.map(() => ({ key: '', since: 1 })),
-		/** @type {(Member | null)[]} 参加する人。対局が始まると席の順（0 が起家）になる */
+		offers: [0, 1, 2].map(() => ({ key: '', since: 1 })),
+		/** @type {(Member | null)[]} 参加する人。数は打つゲームの人数で、対局が始まると席の順（0 が起家）になる */
 		seats: [null, null, null],
 		ready: [false, false, false],
 		/** 次に打つゲーム */
 		rule: 'gotou',
+		/** 麻雀jewel で使う宝石 */
+		jewels: FIRST_JEWELS,
 		game: null,
 		/** 中止を提案した席と、賛成した席 */
 		aborting: null,
@@ -46,6 +52,12 @@ export function createTable() {
 
 /** 選んでいるゲーム（対局中はそのゲーム）。名前を保存していない卓・対局・成績は、五等サンマのもの */
 const ruleNameOf = ({ rule }) => rule ?? 'gotou';
+/** 麻雀jewel で使う宝石。ほかのゲームでは undefined */
+const jewelsOf = (table) => (ruleNameOf(table) === 'jewel' ? (table.jewels ?? FIRST_JEWELS) : undefined);
+const sameJewels = (a, b) => a?.m === b?.m && a?.p === b?.p && a?.s === b?.s;
+
+const seatsOf = (table) => table.seats.map((_, seat) => seat);
+const isSeat = (table, seat) => seatsOf(table).includes(seat);
 
 export const seatOf = (table, memberId) => {
 	const seat = table.seats.findIndex((member) => member?.id === memberId);
@@ -62,7 +74,7 @@ export const seatOf = (table, memberId) => {
  */
 export function tidySeats(table, now, isOnline) {
 	const before = JSON.stringify([table.seats, table.ready]);
-	for (const seat of SEATS) {
+	for (const seat of seatsOf(table)) {
 		const member = table.seats[seat];
 		if (!member || member.bot) continue;
 		if (isOnline(member.id)) {
@@ -83,8 +95,19 @@ export function tidySeats(table, now, isOnline) {
 /** 席を空ける。人が誰もいなくなったら、BOT も席を立つ */
 function vacate(table, seat) {
 	table.seats[seat] = null;
-	if (!table.seats.some((member) => member && !member.bot)) table.seats = [null, null, null];
+	if (!table.seats.some((member) => member && !member.bot)) table.seats = table.seats.map(() => null);
 	table.ready = table.ready.map((ready, i) => ready && table.seats[i] !== null);
+}
+
+/** 席の数を、打つゲームの人数に合わせる。減らすときは、空席、BOT の順に、後ろの席からなくす（人は減らさない） */
+function resizeSeats(table, players) {
+	const { seats } = table;
+	while (seats.length < players) seats.push(null);
+	while (seats.length > players) {
+		const empty = seats.lastIndexOf(null);
+		seats.splice(empty === -1 ? seats.findLastIndex((member) => member.bot) : empty, 1);
+	}
+	table.offers = seats.map(() => ({ key: '', since: table.version }));
 }
 
 /** 準備を取り消す。keep の席の準備だけは残す */
@@ -138,15 +161,15 @@ export function handle(table, member, message, context) {
 			vacate(table, seat);
 			return changed();
 		}
-		// 空いている席に BOT を入れる。3 人そろうのを待っていた人が、知らないうちに BOT と打ち始めないよう、
+		// 空いている席に BOT を入れる。人がそろうのを待っていた人が、知らないうちに BOT と打ち始めないよう、
 		// ほかの人には準備し直してもらう
 		case 'bot': {
 			if (table.game) return '対局中です';
 			if (seat === null) return '先に席に着いてください';
 			const target = message.seat;
-			if (!SEATS.includes(target)) return 'その席はありません';
+			if (!isSeat(table, target)) return 'その席はありません';
 			if (table.seats[target]) return null;
-			const number = table.seats.some((m) => m?.id === 'bot-1') ? 2 : 1;
+			const number = [1, 2, 3].find((n) => !table.seats.some((m) => m?.id === `bot-${n}`));
 			table.seats[target] = { id: `bot-${number}`, name: `BOT ${number}`, bot: true };
 			resetReady(table, seat);
 			return startIfReady();
@@ -155,7 +178,7 @@ export function handle(table, member, message, context) {
 		case 'remove': {
 			if (table.game) return '対局中です';
 			const target = message.seat;
-			if (!SEATS.includes(target)) return 'その席はありません';
+			if (!isSeat(table, target)) return 'その席はありません';
 			if (!table.seats[target]) return null;
 			if (isOnline(table.seats[target].id)) return 'その席の人は接続中です';
 			vacate(table, target);
@@ -167,7 +190,21 @@ export function handle(table, member, message, context) {
 			const { rule } = message;
 			if (typeof rule !== 'string' || !Object.hasOwn(GAMES, rule)) return 'そのゲームはありません';
 			if (rule === ruleNameOf(table)) return null;
+			const { players } = ruleOf({ rule });
+			const people = table.seats.filter((m) => m && !m.bot).length;
+			if (people > players) return `${GAMES[rule]}は${players}人で打ちます。誰かが席を立ってから選んでください`;
+			resizeSeats(table, players);
 			table.rule = rule;
+			resetReady(table);
+			return changed();
+		}
+		// 麻雀jewel で使う宝石。ゲームと同じように、変えたら全員に準備し直してもらう
+		case 'jewels': {
+			if (table.game) return '対局中です';
+			const { m, p, s } = message.jewels ?? {};
+			if (!isJewelChoice({ m, p, s })) return 'その宝石はありません';
+			if (sameJewels(jewelsOf(table), { m, p, s })) return null;
+			table.jewels = { m, p, s };
 			resetReady(table);
 			return changed();
 		}
@@ -175,9 +212,14 @@ export function handle(table, member, message, context) {
 			if (table.game) return '対局中です';
 			if (seat === null) return '先に席に着いてください';
 			const name = ruleNameOf(table);
-			// 準備を押すのと同時に、ほかの人がゲームを変えたとき。ゲームを選べなかった頃の画面を開いたままの人も、ここで分かる
-			if (message.value === true && (message.rule ?? 'gotou') !== name) {
+			// 準備を押すのと同時に、ほかの人がゲームを変えたとき。
+			// ゲームを選べなかった頃や、麻雀jewel がなかった頃（宝石を送らない）の画面を開いたままの人も、ここで分かる
+			const isOldPage = name === 'jewel' && !message.jewels;
+			if (message.value === true && ((message.rule ?? 'gotou') !== name || isOldPage)) {
 				return `打つゲームは${GAMES[name]}です。画面と違うときは、ページを読み込み直してください`;
+			}
+			if (message.value === true && !sameJewels(message.jewels, jewelsOf(table))) {
+				return '使う宝石が変わりました。確かめてから、もう一度準備してください';
 			}
 			table.ready[seat] = message.value === true;
 			return startIfReady();
@@ -206,7 +248,7 @@ export function handle(table, member, message, context) {
 			if (!table.game) return '対局は始まっていません';
 			if (seat !== null) return 'すでに席に着いています';
 			const target = message.seat;
-			if (!SEATS.includes(target)) return 'その席はありません';
+			if (!isSeat(table, target)) return 'その席はありません';
 			if (isHere(table.seats[target])) return 'その席の人は接続中です';
 			table.seats[target] = { id: member.id, name: member.name };
 			table.aborting = null;
@@ -214,7 +256,7 @@ export function handle(table, member, message, context) {
 		}
 		case 'abort': {
 			if (!table.game) return '対局は始まっていません';
-			const playing = SEATS.filter((s) => !table.seats[s].bot && isOnline(table.seats[s].id));
+			const playing = seatsOf(table).filter((s) => !table.seats[s].bot && isOnline(table.seats[s].id));
 			// 席の人が誰もつながっていなければ、見ている人が終わらせてよい
 			if (seat === null && playing.length > 0) return '席に着いていません';
 			if (message.value !== true) {
@@ -243,7 +285,7 @@ export function handle(table, member, message, context) {
 }
 
 function noteOffers(table) {
-	for (const seat of SEATS) {
+	for (const seat of seatsOf(table)) {
 		const key = offerKey(table.game, seat);
 		if (key !== table.offers[seat].key) table.offers[seat] = { key, since: table.version };
 	}
@@ -266,7 +308,7 @@ function start(table, random) {
 	}
 	table.seats = members;
 	table.aborting = null;
-	table.game = createGame(random, ruleNameOf(table));
+	table.game = createGame(random, ruleNameOf(table), { jewels: jewelsOf(table) });
 }
 
 /** 人の操作か、BOT の番が来るまで進める。対局が終わったら成績を残して部屋に戻る */
@@ -304,7 +346,7 @@ function finish(table, isOnline) {
 	table.game = null;
 	table.aborting = null;
 	resetReady(table);
-	for (const seat of SEATS) {
+	for (const seat of seatsOf(table)) {
 		const member = table.seats[seat];
 		if (member && !member.bot && !isOnline(member.id)) vacate(table, seat);
 	}
@@ -324,7 +366,7 @@ function botToMove({ game, seats }) {
 function answerAsBots(table, random, changed) {
 	const { game, seats } = table;
 	let hasAnswered = false;
-	for (const seat of SEATS) {
+	for (const seat of seatsOf(table)) {
 		if (!seats[seat].bot || seat === botToMove(table) || legalActions(game, seat).length === 0) continue;
 		act(game, seat, botChoice(game, seat), random);
 		hasAnswered = true;
@@ -378,6 +420,8 @@ export function tableView(table, member, isOnline) {
 		/** BOT の番か。見せ終わった画面が、next を送って 1 手進める */
 		botTurn: botToMove(table) !== null,
 		rule: ruleNameOf(table.game ?? table),
+		/** 次の対局で使う宝石（麻雀jewel を選んでいるとき） */
+		jewels: jewelsOf(table),
 		game: table.game ? viewFor(table.game, seat) : null,
 		events: table.game?.events ?? [],
 		history: table.game ? [] : table.history.map((entry) => ({ ...entry, rule: ruleNameOf(entry) })),

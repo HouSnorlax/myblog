@@ -1,0 +1,678 @@
+/* 4 人で打つゲーム（麻雀jewel）の卓の並び。mahjong.css の後に読み込み、3 人の卓と違うところだけを書く。
+   向かいの人の手牌と河が増える分だけ縦に長くなるので、河は 3 段分にして、4 段目ができたときだけその河を縮める。
+   抜いた牌（.extras）はないので、場所も取らない */
+
+.board:not(.is-four) :is(.side-top, .pond-top, .score-top) {
+	display: none;
+}
+
+.is-four .extras {
+	display: none;
+}
+
+.board.is-four {
+	/* 割る数は、下の列と段に必要な幅と高さが、河の牌の何枚分かの合計 */
+	--tile: min((var(--room-w) - 50px) / 19.6, (var(--room-h) - 42px) / 17.75, 78px);
+	--closed: calc(var(--board-tile) * 0.62);
+	/* 相手の手牌 13 枚と、ツモった牌の分の長さ */
+	--rack: calc(14.2 * var(--closed) + 14px);
+	--pond: calc(4.32 * var(--board-tile));
+	--plate: 3rem;
+	/* 左右の人の手牌の上の端。中央の表示の真横に置く */
+	--rack-top: calc(var(--pond) + var(--gap) + (var(--span) - var(--rack)) / 2);
+	/* 縦に余った高さの一部。卓の上に空けて、卓を画面の中ほどに置く */
+	--above: max(0px, (var(--room-h) - 42px - 17.75 * var(--board-tile)) * 0.35);
+	grid-template:
+		'top top top top top' calc(var(--above) + var(--closed) * 1.42)
+		'. . pond-t . .' var(--pond)
+		'. pond-l center pond-r .' var(--span)
+		'waits waits river . .' minmax(0, 1fr)
+		'bar bar river . .' var(--bar)
+		'hand hand hand hand hand' auto / var(--side) var(--pond) var(--span) var(--pond) var(--side);
+}
+
+/* ---- 中央の表示 */
+
+.is-four .center {
+	/* 真ん中の列の幅を決めておき、槓でドラ表示牌が増えても、左右の点数が動かないようにする */
+	--middle: calc(2.5 * var(--board-tile));
+	grid-template:
+		'top top top' auto
+		'left round right' auto
+		'left dora right' minmax(0, 1fr)
+		'me me me' auto / minmax(0, 1fr) var(--middle) minmax(0, 1fr);
+}
+
+.is-four .indicators {
+	--tile: min(var(--board-tile) * 0.82, (var(--middle) - 2px * (var(--count, 1) - 1)) / var(--count, 1));
+}
+
+/* 6 桁か、マイナスで 5 桁の点数は、5 桁と同じ幅に収める */
+.is-four .points.is-long {
+	font-size: 1.05em;
+}
+
+.score-top {
+	grid-area: top;
+	/* リーチ棒を置く場所 */
+	padding-top: 0.9em;
+}
+
+.score-top::before {
+	inset: -3px 12% auto;
+	height: 5px;
+}
+
+.score-top .stick {
+	top: 0.5em;
+	left: calc(50% - 2.1em);
+}
+
+/* ---- 河 */
+
+.pond-top {
+	grid-area: pond-t;
+}
+
+.pond-top .river {
+	--sx: 0;
+	--sy: -1;
+	transform: rotate(180deg);
+}
+
+.pond-top .is-sideways {
+	--sx: 1;
+	--sy: 0;
+}
+
+/* 4 段目と 5 段目ができた河だけを、中央に寄せたまま縮める。ほかの場所は動かない */
+.is-four .river.is-long {
+	--shrink: 0.745;
+	--shift: calc((1 - var(--shrink)) / 2);
+}
+
+.is-four .river.is-longer {
+	--shrink: 0.6;
+}
+
+.is-four .pond-me .is-long {
+	transform: scale(var(--shrink));
+	transform-origin: 50% 0;
+}
+
+.is-four .pond-top .is-long {
+	transform: translateY(calc(var(--pond) * var(--shift))) rotate(180deg) scale(var(--shrink));
+}
+
+.is-four .pond-left .is-long {
+	transform: rotate(90deg) translateY(-100%) translateX(calc(var(--span) * var(--shift))) scale(var(--shrink));
+}
+
+.is-four .pond-right .is-long {
+	transform: rotate(-90deg) translateY(-100%) translateX(calc(var(--span) * var(--shift) * -1)) scale(var(--shrink));
+}
+
+/* ---- 左右の人 */
+
+.is-four .side {
+	width: auto;
+	justify-self: stretch;
+}
+
+.is-four :is(.side-left, .side-right) {
+	padding-top: calc(var(--rack-top) - var(--plate) - 4px);
+}
+
+.is-four .side-left {
+	grid-area: 2 / 1 / 6 / 2;
+}
+
+.is-four .side-right {
+	grid-area: 2 / 5 / 6 / 6;
+}
+
+.is-four .side .plate {
+	flex-wrap: wrap;
+}
+
+.is-four .side .name {
+	display: block;
+	flex: 0 0 100%;
+	white-space: nowrap;
+}
+
+/* 名前は、隣の河の上の空いている所まで使う */
+.is-four .side-left .plate {
+	width: calc(100% + var(--gap) + var(--pond));
+}
+
+.is-four .side-right .plate {
+	flex-direction: row-reverse;
+	margin-left: calc((var(--gap) + var(--pond)) * -1);
+	text-align: right;
+}
+
+.is-four :is(.side-left, .side-right) .rack {
+	position: absolute;
+	top: var(--rack-top);
+	flex-direction: column;
+	width: var(--rack);
+}
+
+.is-four .side-left .rack {
+	--sx: 1;
+	--sy: 0;
+	left: 0;
+	transform: rotate(90deg) translateY(-100%);
+	transform-origin: 0 0;
+}
+
+.is-four .side-right .rack {
+	--sx: -1;
+	--sy: 0;
+	right: 0;
+	transform: rotate(-90deg) translateY(-100%);
+	transform-origin: 100% 0;
+}
+
+.is-four .side-left .is-sideways {
+	--sx: 0;
+	--sy: -1;
+}
+
+.is-four .side-right .is-sideways {
+	--sx: 0;
+	--sy: 1;
+}
+
+/* ---- 向かいの人。手牌を河の上に置き、右に名前、左の端から鳴いた牌を並べる */
+
+.is-four .side-top {
+	--room: calc((var(--room-w) - var(--rack)) / 2 - var(--gap));
+	display: grid;
+	grid-area: top;
+	grid-template-columns: minmax(0, 1fr) var(--rack) minmax(0, 1fr);
+	align-self: end;
+	gap: 0 var(--gap);
+	height: calc(var(--closed) * 1.42);
+}
+
+.is-four .side-top .rack {
+	display: contents;
+}
+
+.is-four .side-top .plate {
+	flex-flow: row wrap;
+	grid-area: 1 / 3;
+	text-align: left;
+}
+
+.is-four .side-top .concealed {
+	grid-area: 1 / 2;
+}
+
+/* 伏せた牌は、その人から見た左（画面の右）から詰める。公開された手牌は、読みやすいよう逆さにしない */
+.is-four .side-top .concealed:not(.is-revealed) {
+	flex-direction: row-reverse;
+}
+
+.is-four .side-top .concealed:not(.is-revealed) .is-drawn {
+	margin-right: calc(var(--w) * 0.2);
+	margin-left: 0;
+}
+
+.is-four .side-top .melds {
+	--tile: min(var(--open), (var(--room) + 8px - 11px * var(--melds, 1)) / var(--length, 1));
+	--sx: 0;
+	--sy: -1;
+	flex-wrap: nowrap;
+	grid-area: 1 / 1;
+	align-self: start;
+	justify-self: end;
+	width: min(100%, 13 * var(--board-tile));
+	height: var(--meld-row);
+	transform: rotate(180deg);
+}
+
+.is-four .side-top .melds .is-sideways {
+	--sx: 1;
+	--sy: 0;
+}
+
+/* ---- 自分の待ち。河の左に寄せる */
+
+.is-four .waits {
+	justify-content: flex-end;
+}
+
+.is-four .waits > .label {
+	text-align: right;
+}
+
+/* 待ちが 8 種類以上（清一色や国士無双）のときは、1 段に収まるように小さくする */
+.is-four .waits:has(> :nth-child(9)) {
+	--tile: calc(var(--board-tile) * 0.5);
+	gap: 2px 4px;
+}
+
+.is-four .waits:has(> :nth-child(9)) .wait {
+	font-size: 0.65rem;
+}
+
+/* 縦長の画面では、左の人の手牌より下に出す */
+@media (min-width: 640px) and (orientation: portrait) {
+	.is-four .waits {
+		margin-top: calc((var(--rack) - var(--span)) / 2);
+	}
+}
+
+/* 相手が 4 回鳴いたら 2 列目に並べる。幅に余裕がなければ、mahjong.css と同じように 1 列に縮める */
+@media (min-aspect-ratio: 4/3) {
+	.is-four :is(.side-left, .side-right) .melds {
+		--tile: var(--open);
+		flex-wrap: wrap-reverse;
+		height: auto;
+	}
+
+	.is-four :is(.side-left, .side-right) .meld {
+		height: var(--meld-row);
+	}
+}
+
+/* 牌が小さくなる画面では、中央の表示に入るように見出しを省く */
+@media (max-width: 720px) and (orientation: portrait), (max-height: 640px) and (orientation: landscape) {
+	.is-four .indicators .label {
+		display: none;
+	}
+
+	.is-four .points {
+		font-size: 1.15em;
+	}
+
+	.is-four .points.is-long {
+		font-size: 0.95em;
+	}
+
+	.is-four .prompt-text strong {
+		font-size: 1.15rem;
+	}
+}
+
+/* ---- 高さのない画面と、スマートフォン（縦と横の両方）。左右の人の点数を、中央の表示の下に並べる */
+
+@media (max-width: 639px) and (orientation: portrait), (max-height: 540px) and (orientation: landscape) {
+	.is-four .center {
+		grid-template:
+			'top top' auto
+			'dora dora' auto
+			'round round' minmax(0, 1fr)
+			'left right' auto
+			'me me' auto / minmax(0, 1fr) minmax(0, 1fr);
+	}
+
+	.is-four .indicators {
+		--tile: calc(var(--board-tile) * 0.82);
+	}
+
+	.is-four .round > div {
+		display: flex;
+		align-items: baseline;
+		justify-content: center;
+		gap: 0.5em;
+	}
+
+	.is-four .actions .action {
+		padding-inline: 0.7rem;
+	}
+
+	.is-four .score {
+		flex-direction: row;
+	}
+
+	.score-top {
+		padding-top: 0.15em;
+	}
+
+	.is-four .score-me {
+		padding-bottom: 0.15em;
+	}
+
+	/* 点数と重ならないよう、辺の上に置く */
+	.score-top .stick {
+		top: -3px;
+	}
+}
+
+/* 縦長のスマートフォン。相手の名前と手牌は、それぞれの河のすぐ上に、回さずに置く */
+@media (max-width: 639px) and (orientation: portrait) {
+	.board.is-four {
+		/* ツモった牌を入れた 14 枚が、河の幅に収まる大きさ。画面からはみ出すと、全体が縮んで見えてしまう */
+		--closed: calc((var(--pond) - 13px) / 14.2);
+		--open: calc(var(--board-tile) * 0.6);
+		--rack: 100%;
+		--plate: 2.2rem;
+		/* 左右の人の、名前・手牌・2 段の鳴いた牌の高さ */
+		--corner: calc(3.1 * var(--board-tile) + var(--plate) + 12px);
+		--tile: min(
+			(var(--room-w) - 18px) / 14.64,
+			(var(--room-h) - 142px - 2.8 * var(--hand-tile)) / 13.45,
+			(var(--room-h) - 97px - 2.8 * var(--hand-tile)) / 14.64
+		);
+		grid-template:
+			'top top top' var(--plate)
+			'left pond-t right' max(var(--pond), var(--corner))
+			'pond-l center pond-r' var(--span)
+			'waits river .' var(--pond)
+			'bar bar bar' minmax(var(--bar), 1fr)
+			'hand hand hand' auto / var(--pond) var(--span) var(--pond);
+	}
+
+	.is-four .pond-top {
+		align-self: end;
+		height: var(--pond);
+	}
+
+	.is-four :is(.side-left, .side-right) {
+		grid-row: auto;
+		padding-top: 0;
+	}
+
+	.is-four .side-left {
+		grid-area: left;
+	}
+
+	.is-four .side-right {
+		grid-area: right;
+	}
+
+	.is-four .side .plate {
+		flex-direction: row;
+		gap: 0 0.2rem;
+		width: auto;
+		margin: 0;
+		text-align: left;
+	}
+
+	/* 祝儀とリーチの札を、名前の下の 1 行に収める。祝儀は、増減の数だけにする */
+	.is-four .side .chips-label {
+		display: none;
+	}
+
+	.is-four .side .tag {
+		padding: 0 0.25rem;
+		font-size: 0.64rem;
+		line-height: 1.5;
+	}
+
+	.is-four .side .rack {
+		--sx: 0;
+		--sy: 1;
+		position: static;
+		display: flex;
+		flex-direction: column-reverse;
+		justify-content: flex-end;
+		width: auto;
+		transform: none;
+	}
+
+	.is-four .side .rack .is-sideways {
+		--sx: 1;
+		--sy: 0;
+	}
+
+	/* 2 つずつ 2 段に並べる。--pair は、並べた 2 つの長さが牌の幅の何枚分か（board.ts が入れる） */
+	.is-four .side .melds {
+		--tile: min(var(--open), (var(--pond) - 9px) / var(--pair, 1));
+		flex-flow: row-reverse wrap;
+		align-content: flex-start;
+		justify-content: flex-start;
+		gap: 3px;
+		width: auto;
+		height: auto;
+		transform: none;
+	}
+
+	.is-four .side .meld {
+		height: var(--meld-row);
+	}
+
+	.is-four .side-top {
+		grid-template-columns: var(--pond) minmax(0, 1fr);
+		align-self: stretch;
+		height: auto;
+	}
+
+	.is-four .side-top .plate {
+		grid-area: 1 / 1;
+	}
+
+	/* 向かいの人だけは、鳴いた牌を手牌の右に 1 列に並べる */
+	.is-four .side-top .rack {
+		flex-direction: row-reverse;
+		grid-area: 1 / 2;
+		align-items: flex-end;
+		justify-content: space-between;
+		gap: 4px;
+	}
+
+	.is-four .side-top .melds {
+		--tile: min(
+			var(--open),
+			(var(--room-w) - var(--pond) - 14 * var(--closed) - 24px - 6px * var(--melds, 1)) / var(--length, 1)
+		);
+		flex-wrap: nowrap;
+	}
+
+	/* ツモった牌の分の場所も取っておき、向かいの人がツモっても、ほかの牌が動かないようにする */
+	.is-four .side-top .concealed:not(.is-revealed) {
+		width: calc(14.2 * var(--closed) + 13px);
+	}
+
+	.is-four .concealed.is-revealed {
+		--tile: calc((var(--pond) - 7px) / 7);
+		flex-wrap: wrap;
+		height: auto;
+	}
+
+	/* ツモった牌を入れても、7 枚ずつの 2 段に収める */
+	.is-four .concealed.is-revealed .is-drawn {
+		margin: 0;
+	}
+
+	.is-four .waits {
+		align-self: start;
+		justify-content: flex-start;
+	}
+
+	.is-four .waits:has(> :nth-child(11)) {
+		gap: 1px 3px;
+	}
+
+	.is-four .waits:has(> :nth-child(11)) .wait {
+		font-size: 0.55rem;
+	}
+
+	/* 自分の河の 3 段分しか高さがないので、枠の中のボタンを 1 段に並べる */
+	.is-four .prompt-text strong {
+		font-size: 1.05rem;
+	}
+
+	.is-four .prompt-buttons {
+		gap: 6px;
+	}
+
+	.is-four .actions .action {
+		min-height: 44px;
+		padding: 0.3rem 0.5rem;
+	}
+
+	.is-four .actions .prompt-buttons:has(.is-open) .action {
+		padding-inline: 0.4rem;
+		font-size: 0.88rem;
+	}
+
+	/* カーネリアンの使い方の 3 通りを、文の下に並べる */
+	.prompt:has(.is-choice) {
+		flex-direction: column;
+	}
+
+	.prompt:has(.is-choice) .prompt-buttons {
+		width: 100%;
+	}
+
+	.is-four .actions .action.is-choice {
+		flex: 1 1 0;
+		min-width: 0;
+		padding: 0.2rem;
+		font-size: 0.85rem;
+	}
+
+	.action.is-choice small {
+		font-size: 0.68rem;
+	}
+}
+
+/* 横長のスマートフォン。向かいの人の手牌を河の右に置いて、その分だけ牌を大きくする */
+@media (max-height: 480px) and (orientation: landscape) {
+	.board.is-four {
+		--tile: min((var(--room-w) - 50px) / 23, (var(--room-h) - 24px) / 17.4);
+		--closed: calc(var(--board-tile) * 0.45);
+		--plate: 2.4rem;
+		/* 右の人の名前が、向かいの人の手牌に重ならないところまで下げる */
+		--rack-top: calc(var(--pond) + var(--gap) + (var(--span) - var(--rack)) / 2 + 14px);
+		grid-template:
+			'. . pond-t . .' var(--pond)
+			'. pond-l center pond-r .' var(--span)
+			'waits waits river . .' minmax(0, 1fr)
+			'bar bar river . .' var(--bar)
+			'hand hand hand hand hand' auto / var(--side) var(--pond) var(--span) var(--pond) var(--side);
+	}
+
+	.is-four :is(.side-left, .side-right) {
+		grid-row: 1 / 5;
+	}
+
+	.is-four .side-top {
+		display: contents;
+	}
+
+	.is-four .center {
+		font-size: clamp(9px, var(--board-tile) * 0.64, 12px);
+	}
+
+	.is-four .side-top .plate {
+		grid-area: 1 / 4 / 2 / 6;
+		align-self: start;
+		height: 1.3rem;
+	}
+
+	.is-four .side-top .name {
+		flex: 0 1 auto;
+	}
+
+	/* ツモった牌の分の場所も取っておき、向かいの人がツモっても、ほかの牌が動かないようにする */
+	.is-four .side-top .concealed {
+		grid-area: 1 / 4 / 2 / 6;
+		align-self: start;
+		width: calc(14.2 * var(--closed) + 13px);
+		margin-top: 1.4rem;
+	}
+
+	.is-four .side-top .concealed.is-revealed {
+		--tile: calc(var(--board-tile) * 0.85);
+		width: auto;
+	}
+
+	.is-four .side-top .melds {
+		--tile: var(--open);
+		grid-area: 1 / 1 / 2 / 3;
+	}
+
+	/* 枠を 1 段に収めて、中央の表示にかからないようにする */
+	.is-four .prompt-buttons {
+		gap: 6px;
+	}
+
+	.is-four .actions .action {
+		padding-inline: 0.6rem;
+	}
+
+	.is-four .actions .action.is-choice {
+		min-width: 6.6rem;
+		padding: 0.05rem 0.4rem;
+		font-size: 0.9rem;
+		line-height: 1.25;
+	}
+
+	.action.is-choice small {
+		font-size: 0.65rem;
+	}
+
+	/* 手牌を公開する人のために 2 段分の場所を取っておき、公開しても鳴いた牌が動かないようにする */
+	.is-four :is(.side-left, .side-right) .concealed {
+		--row: calc(var(--rack) / 7.2 * 1.42);
+		flex-wrap: wrap;
+		align-content: flex-end;
+		height: calc(2 * var(--row));
+	}
+
+	.is-four :is(.side-left, .side-right) .concealed.is-revealed {
+		--tile: calc((var(--rack) - 7px) / 7);
+	}
+
+	.is-four :is(.side-left, .side-right) .concealed.is-revealed .is-drawn {
+		margin: 0;
+	}
+}
+
+/* 中央の表示が特に小さくなる画面では、左右の点数が 1 行に並ぶ大きさにする */
+@media (max-width: 340px) and (orientation: portrait), (max-height: 480px) and (orientation: landscape) {
+	.is-four .score {
+		gap: 0.15em;
+	}
+
+	.is-four .wind {
+		width: 1.2em;
+	}
+
+	.is-four .points {
+		font-size: 1em;
+	}
+
+	.is-four .points.is-long {
+		min-width: 6.8ch;
+		font-size: 0.82em;
+	}
+
+	.is-four .round strong {
+		font-size: 1.3em;
+	}
+}
+
+@media (max-width: 340px) and (orientation: portrait) {
+	.is-four .actions .action.is-choice {
+		padding-inline: 0;
+		font-size: 0.75rem;
+	}
+
+	.action.is-choice small {
+		font-size: 0.62rem;
+	}
+}
+
+@media (max-width: 340px) and (orientation: portrait), (max-height: 290px) and (orientation: landscape) {
+	.is-four .center {
+		font-size: 9px;
+	}
+}
+
+@media (max-height: 290px) and (orientation: landscape) {
+	.is-four .round .counts {
+		display: none;
+	}
+
+	.is-four .points {
+		min-width: 0;
+		font-size: 0.9em;
+	}
+}

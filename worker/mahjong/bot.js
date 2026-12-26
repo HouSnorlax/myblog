@@ -6,11 +6,12 @@
 
 import {
 	CHUN,
-	EAST,
 	HAKU,
 	HATSU,
+	M1,
+	M9,
+	MAN1,
 	NORTH,
-	SOUTH,
 	doraOf,
 	isHonor,
 	isSeason,
@@ -20,8 +21,9 @@ import {
 	numberOf,
 	suitOf,
 } from './tiles.js';
-import { bannedAfterCall } from './game.js';
+import { bannedAfterCall, roundWindsOf } from './game.js';
 import { countKinds, isOpen } from './hand.js';
+import { CHIP_POINTS } from './jewel.js';
 import { orphansShanten, pairsShanten, standardShanten } from './shanten.js';
 
 /** 色や印のある牌の、ドラ何枚分として大事にするか @type {Record<import('./tiles.js').Mark, number>} */
@@ -35,6 +37,19 @@ const MARK_VALUES = {
 	ragna: 2,
 	pocchi: 0.5,
 	double: 1,
+	// 麻雀jewel の宝石。ドラと、祝儀の多さ
+	amethyst: 4,
+	pearl: 3,
+	turquoise: 3,
+	carnelian: 3,
+	diamond: 3,
+	golden: 3,
+	tourmaline: 4,
+	crystal: 3,
+	garnet: 3,
+	lapis: 4,
+	emerald: 2,
+	topaz: 1,
 };
 
 /**
@@ -47,7 +62,8 @@ const MARK_VALUES = {
  * @property {number[]} left 種類ごとの、どこにも見えていない枚数
  * @property {number[]} dora ドラの種類（重なっていれば同じ種類が並ぶ）
  * @property {number[]} valueKinds 刻子にすれば役になる種類
- * @property {Set<number>[]} threats リーチした人ごとの、その人には当たらない種類
+ * @property {Set<number>[]} threats リーチした人ごとの、その人には当たらない種類。
+ *   オープン立直の人は入れない（当たり牌は、選べる操作に入っていない）
  */
 
 /**
@@ -59,12 +75,21 @@ export function chooseAction(view, rule) {
 	const { actions } = view.me;
 	for (const action of ['roll', 'tsumo', 'ron']) if (actions.includes(action)) return action;
 	if (actions.includes('ok')) return actions.includes('stop') && wantsToStop(view) ? 'stop' : 'ok';
+	if (view.me.choices.length > 0) return `carnelian:${bestChoice(view.me, rule)}`;
 	const situation = lookAround(view, rule);
 	return actions.includes('pass') ? chooseCall(situation) : chooseTurn(situation);
 }
 
 /** 最後の局で続けられるときは、トップなら終わりにする */
-const wantsToStop = ({ points, me }) => points.every((n, seat) => seat === me.seat || n < points[me.seat]);
+const wantsToStop = ({ points, result, me }) =>
+	result.stopEnds && points.every((n, seat) => seat === me.seat || n < points[me.seat]);
+
+/** カーネリアンの使い方。祝儀を点に直して、多いほうを選ぶ */
+function bestChoice({ choices, drawn }, { players }) {
+	const payers = drawn === null ? 1 : players - 1;
+	const worth = ({ points, chipTotal }) => points + chipTotal * CHIP_POINTS * payers;
+	return choices.reduce((best, choice) => (worth(choice) > worth(best) ? choice : best)).carnelian;
+}
 
 /** @returns {Situation} */
 function lookAround(view, rule) {
@@ -73,8 +98,14 @@ function lookAround(view, rule) {
 	const hand = me.drawn === null ? me.tiles : [...me.tiles, me.drawn];
 	const seen = countKinds([
 		...hand,
-		...[...indicators, ...players.flatMap((p) => p.nuki)].filter((id) => kindOf(id) <= CHUN),
-		...players.flatMap((p) => [...p.river.map((t) => t.id), ...p.melds.flatMap((m) => m.tiles)]),
+		...indicators,
+		...players.flatMap((p, seat) => [
+			...p.river.map((t) => t.id),
+			...p.melds.flatMap((m) => m.tiles),
+			...p.nuki,
+			// オープン立直の手牌
+			...(p.open && seat !== me.seat ? (p.tiles ?? []) : []),
+		]),
 	]);
 	return {
 		view,
@@ -83,8 +114,8 @@ function lookAround(view, rule) {
 		hand,
 		left: seen.map((n) => 4 - n),
 		dora: indicators.map(doraOf),
-		valueKinds: [...new Set([HAKU, HATSU, CHUN, own.wind, round < 3 ? EAST : SOUTH])],
-		threats: players.flatMap((p, seat) => (p.riichi && seat !== me.seat ? [safeKinds(players, seat)] : [])),
+		valueKinds: [...new Set([HAKU, HATSU, CHUN, own.wind, ...roundWindsOf(rule, round)])],
+		threats: players.flatMap((p, seat) => (p.riichi && !p.open && seat !== me.seat ? [safeKinds(players, seat)] : [])),
 	};
 }
 
@@ -107,26 +138,28 @@ const isSimpleMeld = ({ type, kind }) => !isYaochu(kind) && (type !== 'chi' || n
  * @param {Situation} situation
  * @param {number[]} counts
  * @param {import('./hand.js').Meld[]} melds
+ * @param {boolean} [hasTileYaku] 牌だけで役が付いているか（麻雀jewel の「Jewel」）
  */
-function openRoutes({ valueKinds, left }, counts, melds) {
+function openRoutes({ valueKinds, left, rule: { shapes } }, counts, melds, hasTileYaku = false) {
 	const groups = 4 - melds.length;
+	const near = (limits, tiles = counts, need = groups) => standardShanten(tiles, need, shapes, limits);
 	const triplets = melds.filter((m) => m.type !== 'chi').map((m) => m.kind);
 	const values = triplets.filter((kind) => valueKinds.includes(kind)).length;
-	const routes = values > 0 ? [{ shanten: standardShanten(counts, groups), han: values }] : [];
+	const sure = values + (hasTileYaku ? 1 : 0);
+	const routes = sure > 0 ? [{ shanten: near(), han: sure }] : [];
 	for (const kind of valueKinds) {
 		const missing = Math.max(0, 3 - counts[kind]);
 		if (groups === 0 || counts[kind] < 2 || left[kind] < missing) continue;
 		const rest = counts.slice();
 		rest[kind] = 0;
-		routes.push({ shanten: standardShanten(rest, groups - 1) + missing, han: values + 1 });
+		routes.push({ shanten: near({}, rest, groups - 1) + missing, han: sure + 1 });
 	}
-	if (melds.every(isSimpleMeld)) routes.push({ shanten: standardShanten(counts, groups, { simples: true }), han: 1 });
-	if (triplets.length === melds.length) {
-		routes.push({ shanten: standardShanten(counts, groups, { triplets: true }), han: values + 2 });
-	}
-	for (const suit of /** @type {const} */ (['p', 's'])) {
+	if (melds.every(isSimpleMeld)) routes.push({ shanten: near({ simples: true }), han: 1 });
+	if (triplets.length === melds.length) routes.push({ shanten: near({ triplets: true }), han: sure + 2 });
+	// 三人麻雀の萬子は少なすぎるので、混一色を狙わない
+	for (const suit of shapes.kinds.includes(MAN1) ? ['p', 's', 'm'] : ['p', 's']) {
 		if (melds.every((m) => isHonor(m.kind) || suitOf(m.kind) === suit)) {
-			routes.push({ shanten: standardShanten(counts, groups, { suit }), han: values + 2 });
+			routes.push({ shanten: near({ suit }), han: sure + 2 });
 		}
 	}
 	return routes;
@@ -136,13 +169,21 @@ function openRoutes({ valueKinds, left }, counts, melds) {
  * @param {Situation} situation
  * @param {number[]} counts
  * @param {import('./hand.js').Meld[]} melds
+ * @param {boolean} [hasTileYaku]
  */
-function shantenOf(situation, counts, melds) {
-	if (melds.some(isOpen)) return Math.min(HOPELESS, ...openRoutes(situation, counts, melds).map((r) => r.shanten));
-	const standard = standardShanten(counts, 4 - melds.length);
+function shantenOf(situation, counts, melds, hasTileYaku) {
+	const { shapes } = situation.rule;
+	if (melds.some(isOpen)) {
+		return Math.min(HOPELESS, ...openRoutes(situation, counts, melds, hasTileYaku).map((r) => r.shanten));
+	}
+	const standard = standardShanten(counts, 4 - melds.length, shapes);
 	if (melds.length > 0) return standard;
-	return Math.min(standard, pairsShanten(counts, situation.rule.shapes.foursInPairs), orphansShanten(counts));
+	return Math.min(standard, pairsShanten(counts, shapes), orphansShanten(counts));
 }
+
+/** 牌だけで役が付くか @param {Situation} situation @param {number[]} ids @param {import('./hand.js').Meld[]} melds */
+const hasTileYaku = ({ rule }, ids, melds) =>
+	Boolean(rule.hasTileYaku?.({ ids: [...ids, ...melds.flatMap((m) => m.tiles)], standsIn: false }));
 
 // ---------------------------------------------------------------- 切る牌
 
@@ -159,16 +200,17 @@ const valueOf = ({ dora }, id) =>
  * @param {number} [limit] どれを切ってもこのシャンテン数より遠ければ、細かく調べずに空の並びを返す
  */
 function rankDiscards(situation, hand, melds, candidates, limit = HOPELESS) {
-	const { left } = situation;
+	const { left, rule } = situation;
 	const counts = countKinds(hand);
 	const total = hand.reduce((sum, id) => sum + valueOf(situation, id), 0);
 	/** 見た目の同じ牌は、どれを切っても同じ */
 	const looks = new Map(candidates.map((id) => [`${kindOf(id)} ${markOf(id)}`, id]));
 	const options = [...looks.values()].map((id) => {
 		counts[kindOf(id)]--;
-		const shanten = shantenOf(situation, counts, melds);
+		const tileYaku = hasTileYaku(situation, hand.filter((t) => t !== id), melds);
+		const shanten = shantenOf(situation, counts, melds, tileYaku);
 		counts[kindOf(id)]++;
-		return { id, shanten, useful: 0, score: 0 };
+		return { id, shanten, tileYaku, useful: 0, score: 0 };
 	});
 	const nearest = Math.min(...options.map((o) => o.shanten));
 	if (nearest > limit) return [];
@@ -176,10 +218,10 @@ function rankDiscards(situation, hand, melds, candidates, limit = HOPELESS) {
 		if (option.shanten > nearest) continue;
 		const kind = kindOf(option.id);
 		counts[kind]--;
-		for (let k = 0; k < counts.length; k++) {
+		for (const k of rule.shapes.kinds) {
 			if (left[k] === 0) continue;
 			counts[k]++;
-			if (shantenOf(situation, counts, melds) < nearest) option.useful += left[k];
+			if (shantenOf(situation, counts, melds, option.tileYaku) < nearest) option.useful += left[k];
 			counts[k]--;
 		}
 		counts[kind]++;
@@ -202,9 +244,8 @@ function dangerOf({ threats, left }, id) {
 }
 
 function riskOf(kind, safe, left) {
-	const suit = suitOf(kind);
 	// 順子にならない牌に当たるのは、単騎とシャンポンだけ
-	if (suit !== 'p' && suit !== 's') return [0.3, 1.5, 3.5, 5.5][left[kind]] ?? 5.5;
+	if (isHonor(kind) || kind === M1 || kind === M9) return [0.3, 1.5, 3.5, 5.5][left[kind]] ?? 5.5;
 	const n = numberOf(kind);
 	let risk = Math.min(n, 10 - n, 3) + 0.5;
 	for (const step of [1, -1]) {
@@ -234,6 +275,8 @@ function chooseTurn(situation) {
 	const { view, own, hand, threats } = situation;
 	const { actions } = view.me;
 	if (actions.includes('nuki') && !needsNorth(situation)) return 'nuki';
+	// 国士無双が近くなければ、九種九牌で流す
+	if (actions.includes('nine') && orphansShanten(countKinds(hand)) > 2) return 'nine';
 	const candidates = actions.filter((a) => a.startsWith('discard:')).map((a) => Number(a.slice('discard:'.length)));
 	const ranked = rankDiscards(situation, hand, own.melds, candidates);
 	const kan = chooseKan(situation, ranked[0].shanten);
@@ -246,7 +289,7 @@ function chooseTurn(situation) {
 function needsNorth({ hand, own, rule }) {
 	const counts = countKinds(hand);
 	if (counts[NORTH] !== 1 || own.melds.length > 0) return false;
-	const others = Math.min(standardShanten(counts, 4), pairsShanten(counts, rule.shapes.foursInPairs));
+	const others = Math.min(standardShanten(counts, 4, rule.shapes), pairsShanten(counts, rule.shapes));
 	return orphansShanten(counts) < others;
 }
 
@@ -262,7 +305,7 @@ function chooseKan(situation, shanten) {
 		const kind = Number(value);
 		const rest = countKinds(hand.filter((id) => kindOf(id) !== kind));
 		const melds = name === 'kakan' ? own.melds : [...own.melds, { type: 'ankan', kind, tiles: [] }];
-		return shantenOf(situation, rest, melds) <= shanten;
+		return shantenOf(situation, rest, melds, hasTileYaku(situation, hand, own.melds)) <= shanten;
 	});
 }
 
@@ -270,9 +313,17 @@ function chooseKan(situation, shanten) {
 function declare({ view, threats }, { id, shanten, useful }) {
 	const { actions, seat } = view.me;
 	if (shanten !== 0 || useful < 2 || view.remaining < 4) return null;
-	const isGood = useful >= 5 && threats.length === 0 && view.remaining >= 18;
-	if (isGood && view.points[seat] >= 20000 && actions.includes(`ragna:${id}`)) return `ragna:${id}`;
-	return actions.includes(`riichi:${id}`) ? `riichi:${id}` : null;
+	const isEarly = threats.length === 0 && view.remaining >= 18;
+	const kinds = [
+		// 1 回の番で 2 回ツモれるほうが、いつでも得
+		'twin',
+		useful >= 5 && isEarly && view.points[seat] >= 20000 && 'ragna',
+		// 待ちが悪ければ、ほかの人からは出にくいので、手牌を見せて祝儀を狙う
+		useful <= 4 && isEarly && 'open',
+		'riichi',
+	];
+	const kind = kinds.find((name) => name && actions.includes(`${name}:${id}`));
+	return kind ? `${kind}:${id}` : null;
 }
 
 // ---------------------------------------------------------------- 鳴き
@@ -280,8 +331,9 @@ function declare({ view, threats }, { id, shanten, useful }) {
 /** @param {Situation} situation */
 function chooseCall(situation) {
 	const { view, own, hand, threats } = situation;
+	const { hasNuki } = situation.rule;
 	const wasOpen = own.melds.some(isOpen);
-	const now = shantenOf(situation, countKinds(hand), own.melds);
+	const now = shantenOf(situation, countKinds(hand), own.melds, hasTileYaku(situation, hand, own.melds));
 	// 手が進まない鳴きはしない。守る場面では、テンパイするときだけ。門前を崩すのは、アガりが遠くないときだけ
 	const limit = Math.min(now - 1, threats.length > 0 ? 0 : wasOpen ? HOPELESS : 2);
 	let best = null;
@@ -295,7 +347,7 @@ function chooseCall(situation) {
 		const melds = [...own.melds, { type: name, kind: Math.min(...kinds), tiles: [...used, called] }];
 		const rest = hand.filter((id) => !used.includes(id));
 		const banned = bannedAfterCall(name, used, kindOf(called));
-		const candidates = rest.filter((id) => kindOf(id) !== NORTH && !banned.includes(kindOf(id)));
+		const candidates = rest.filter((id) => !(hasNuki && kindOf(id) === NORTH) && !banned.includes(kindOf(id)));
 		if (candidates.length === 0) continue;
 		const [choice] = rankDiscards(situation, rest, melds, candidates, limit);
 		if (!choice) continue;
@@ -314,7 +366,7 @@ function chooseCall(situation) {
 /** 鳴いた手でアガったときの、およその翻数 */
 function openHan(situation, { rest, melds, shanten }) {
 	const { own } = situation;
-	const yaku = openRoutes(situation, countKinds(rest), melds)
+	const yaku = openRoutes(situation, countKinds(rest), melds, hasTileYaku(situation, rest, melds))
 		.filter((route) => route.shanten === shanten)
 		.map((route) => route.han);
 	const tiles = [...rest, ...melds.flatMap((m) => m.tiles)];

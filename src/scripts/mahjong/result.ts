@@ -1,8 +1,8 @@
 // 局の結果と、終局の成績
 import { kindName, tileName } from '../../../worker/mahjong/tiles.js';
-import { meldTiles, roundName } from './board';
+import { meldTiles, roundName, winWord } from './board';
 import { button, el, plain, redraw, signClass, signed, tile } from './dom';
-import type { FinalView, Flips, PlayView, Roll, RuleName, State, Win } from './types';
+import type { FinalView, Flips, PlayView, PlayerView, Roll, RuleName, State, Win } from './types';
 
 /** アリスとチューリップを 1 組ずつめくって見せる間隔（秒） */
 const FLIP_SECONDS = 0.7;
@@ -51,10 +51,12 @@ export class ResultPanel {
 		const nameOf = (seat: number) => state.seats[seat]?.name ?? '';
 
 		// 同じ局の間は作り直さない（めくる動きを最初からやり直さないため）
-		redraw(this.#wins, [game.round, result.honba, result.wins], () => {
-			const title = el('p', 'result-round', `${roundName(game.round)} ${result.honba}本場`);
+		const hands = game.players.map(({ tiles }) => tiles);
+		redraw(this.#wins, [game.round, result.honba, result.type, result.reason, result.wins, hands], () => {
+			const title = el('p', 'result-round', `${roundName(game.round, game.players.length)} ${result.honba}本場`);
 			if (result.type === 'draw') return [title, ...drawSections(game, nameOf)];
-			return [title, ...result.wins.map((win) => winSection(win, game, nameOf))];
+			if (result.type === 'abort') return [title, ...abortSections(game, nameOf)];
+			return [title, ...result.wins.map((win) => winSection(win, game, state.rule, nameOf))];
 		});
 		redraw(this.#rolls, result.rolls, () => result.rolls.map((roll) => rollLine(roll, state.rule, nameOf(roll.seat))));
 		redraw(this.#changes, [game.points, game.chips, result.ok, state.seats], () => [changesTable(state, game)]);
@@ -63,7 +65,7 @@ export class ResultPanel {
 		const roll = result.rolls.find((r) => !r.done);
 		const waiting = roll
 			? `${nameOf(roll.seat)}さんがサイコロを振ります`
-			: `ほかの人を待っています（${result.ok.filter(Boolean).length} / 3）`;
+			: `ほかの人を待っています（${result.ok.filter(Boolean).length} / ${result.ok.length}）`;
 		// 押せる間は、ほかの人の返事が届いてもボタンを作り直さない（作り直すと、ちょうど押していた操作が消える）
 		redraw(this.#actions, actions.length > 0 ? [game.round, actions, result.rolls.length] : waiting, () => {
 			const choice = (className: string, action: string, text: string) =>
@@ -71,24 +73,25 @@ export class ResultPanel {
 			if (actions.includes('roll')) return [choice('is-win', 'roll', 'サイコロを振る')];
 			if (actions.includes('ok')) {
 				if (!actions.includes('stop')) return [choice('is-main', 'ok', '次へ')];
-				// 最後の局で親が続けられるとき
-				return [choice('is-pass', 'stop', 'ここで終わる'), choice('is-main', 'ok', '続ける')];
+				// 親が、続けるかどうかを選べるとき
+				return [choice('is-pass', 'stop', result.stopEnds === false ? '親を流す' : 'ここで終わる'), choice('is-main', 'ok', '続ける')];
 			}
 			return [el('p', 'waiting', waiting)];
 		});
 	}
 }
 
-function winSection(win: Win, game: PlayView, nameOf: (seat: number) => string) {
+function winSection(win: Win, game: PlayView, rule: RuleName, nameOf: (seat: number) => string) {
 	const player = game.players[win.seat];
-	const label = win.by === 'nagashi' ? '流し役満' : win.from === null ? 'ツモ' : 'ロン';
+	/** ツモのときに払う人の数 */
+	const others = game.players.length - 1;
 	const section = el(
 		'section',
 		'win',
 		el(
 			'h2',
 			'win-title',
-			el('span', 'win-label', label),
+			el('span', 'win-label', winWord(win, rule)),
 			el('span', 'win-name', nameOf(win.seat)),
 			win.from !== null && el('span', 'win-from', `放銃 ${nameOf(win.from)}`),
 		),
@@ -100,7 +103,7 @@ function winSection(win: Win, game: PlayView, nameOf: (seat: number) => string) 
 				'win-tiles',
 				...(player.tiles ?? []).map((id) => tile(id)),
 				tile(win.id, 'is-drawn'),
-				...player.melds.map((meld) => meldTiles(meld, win.seat, [])),
+				...player.melds.map((meld) => meldTiles(meld, win.seat, game.players.length)),
 			),
 			el(
 				'div',
@@ -124,8 +127,9 @@ function winSection(win: Win, game: PlayView, nameOf: (seat: number) => string) 
 			: win.yaku.map(([name, han]) => el('li', '', name, el('span', 'count', `${han}翻`)));
 	section.append(el('ul', 'yaku', ...yaku));
 
-	const isYakuman = win.yakuman.length > 0;
-	const rank = isYakuman ? win.rankName : win.rankName.endsWith('翻') ? `${win.han}翻` : `${win.han}翻 ${win.rankName}`;
+	// 「4翻」のように、段の名前が翻数だけのときは重ねて書かない。流し満貫には翻数がない
+	const count = win.yakuman.length > 0 || win.han === 0 ? '' : `${win.han}翻${win.fu ? ` ${win.fu}符` : ''}`;
+	const rank = [count, !win.rankName.endsWith('翻') && win.rankName].filter(Boolean).join(' ');
 	section.append(
 		el(
 			'p',
@@ -135,13 +139,17 @@ function winSection(win: Win, game: PlayView, nameOf: (seat: number) => string) 
 		),
 	);
 
+	if (win.pao !== undefined) section.append(el('p', 'win-note', `${nameOf(win.pao)}さんの責任払い`));
+
 	if (win.flips) section.append(flipLine(win.flips));
 	const { chipTotal, allChips, doubles = [] } = win;
 	const times = 1 + doubles.length;
 	const total =
-		win.from === null
-			? `2人から${chipTotal + allChips}枚ずつ`
-			: [chipTotal > 0 && `${chipTotal}枚`, allChips > 0 && `2人から${allChips}枚ずつ`].filter(Boolean).join('と、');
+		chipTotal < 0
+			? `${win.from === null ? `${others}人に` : ''}${-chipTotal}枚${win.from === null ? 'ずつ' : ''}払います`
+			: win.from === null
+				? `${others}人から${chipTotal + allChips}枚ずつ`
+				: [chipTotal > 0 && `${chipTotal}枚`, allChips > 0 && `${others}人から${allChips}枚ずつ`].filter(Boolean).join('と、');
 	const chips = el(
 		'div',
 		'win-chips',
@@ -149,12 +157,14 @@ function winSection(win: Win, game: PlayView, nameOf: (seat: number) => string) 
 		el(
 			'ul',
 			'yaku',
-			...win.chips.map(([name, count]) => el('li', '', name, el('span', 'count', `${count}枚`))),
+			...win.chips.map(([name, count]) => el('li', '', name, el('span', 'count', `${plain(count)}枚`))),
 			allChips > 0 && el('li', '', '四北四華', el('span', 'count', `${allChips}枚オール`)),
-			chipTotal + allChips === 0 && el('li', '', 'なし'),
+			win.chips.length === 0 && allChips === 0 && el('li', '', 'なし'),
 		),
-		times > 1 && chipTotal > 0 && el('p', 'win-double', `${doubles.join('・')}で${times}倍（${chipTotal / times}枚 → ${chipTotal}枚）`),
-		chipTotal + allChips > 0 && el('strong', 'win-chip-total', total),
+		times > 1 &&
+			chipTotal !== 0 &&
+			el('p', 'win-double', `${doubles.join('・')}で${times}倍（${plain(chipTotal / times)}枚 → ${plain(chipTotal)}枚）`),
+		chipTotal + allChips !== 0 && el('strong', 'win-chip-total', total),
 	);
 	chips.style.animationDelay = `${flipSeconds(win)}s`;
 	section.append(chips);
@@ -183,21 +193,29 @@ function drawSections(game: PlayView, nameOf: (seat: number) => string) {
 	const tenpai = game.players.map((player, seat) => ({ player, seat })).filter(({ player }) => player.tiles);
 	return [
 		el('h2', 'win-title', el('span', 'win-label is-draw', '流局')),
-		...tenpai.map(({ player, seat }) =>
-			el(
-				'section',
-				'win',
-				el('p', 'win-name', `${nameOf(seat)}（テンパイ）`),
-				el(
-					'div',
-					'win-tiles',
-					...(player.tiles ?? []).map((id) => tile(id)),
-					...player.melds.map((meld) => meldTiles(meld, seat, [])),
-				),
-			),
-		),
+		...tenpai.map(({ player, seat }) => handSection(player, seat, game, `${nameOf(seat)}（テンパイ）`)),
 		tenpai.length === 0 && el('p', 'win-note', '全員ノーテン'),
 	].filter((node): node is HTMLElement => node !== false);
+}
+
+/** 九種九牌と四風連打 */
+function abortSections(game: PlayView, nameOf: (seat: number) => string) {
+	const { reason = '', by = null, stopEnds } = game.result!;
+	return [
+		el('h2', 'win-title', el('span', 'win-label is-draw', reason)),
+		by !== null && handSection(game.players[by], by, game, nameOf(by)),
+		el('p', 'win-note', `点数は動かず、${stopEnds ? '対局が終わります' : '親が移ります'}`),
+	].filter((node): node is HTMLElement => node !== false);
+}
+
+/** 流局のときに見せる、1 人分の手牌 */
+function handSection({ tiles = [], melds }: PlayerView, seat: number, { players }: PlayView, title: string) {
+	return el(
+		'section',
+		'win',
+		el('p', 'win-name', title),
+		el('div', 'win-tiles', ...tiles.map((id) => tile(id)), ...melds.map((meld) => meldTiles(meld, seat, players.length))),
+	);
 }
 
 function rollLine(roll: Roll, rule: RuleName, name: string) {
@@ -233,8 +251,8 @@ function changesTable(state: State, game: PlayView) {
 	const result = game.result!;
 	const body = el('tbody');
 	// 親から順に並べる
-	for (const i of [0, 1, 2]) {
-		const seat = (game.dealer + i) % 3;
+	for (const i of game.players.keys()) {
+		const seat = (game.dealer + i) % game.players.length;
 		const name = el(
 			'span',
 			'change-name',
@@ -270,11 +288,13 @@ export function drawFinal(root: HTMLElement, final: FinalView, rule: RuleName, n
 		el('tr', className, el('th', '', label.replace('（', '\u200b（')), ...order.map((seat) => el('td', signClass(values[seat]), format(values[seat]))));
 	const chipRow = row('final-chips', '祝儀', chips, (n) => `${signed(n)}枚`);
 	const partRows = parts.map(([label, values]) => row('', label, values));
-	// ラグナ麻雀では祝儀も点に直して合計に入れ、五等サンマでは別に数える
-	const rows =
-		rule === 'ragna'
-			? [chipRow, ...partRows, row('final-total', '合計（pt）', scores)]
-			: [...partRows, row('final-total', '合計', scores), chipRow];
+	const total = (unit: string) => row('final-total', `合計${unit}`, scores);
+	// 五等サンマでは祝儀を別に数え、ラグナ麻雀では点に直して合計に入れる。麻雀jewel では、どの項目も祝儀の枚数
+	const rows = {
+		gotou: () => [...partRows, total(''), chipRow],
+		ragna: () => [chipRow, ...partRows, total('（pt）')],
+		jewel: () => [...partRows, total('（枚）')],
+	}[rule]();
 	root.replaceChildren(
 		el(
 			'div',
@@ -282,7 +302,7 @@ export function drawFinal(root: HTMLElement, final: FinalView, rule: RuleName, n
 			el('h2', 'final-title', '終局'),
 			el(
 				'table',
-				rule === 'ragna' ? 'final-table is-ragna' : 'final-table',
+				`final-table is-${rule}`,
 				el(
 					'thead',
 					'',

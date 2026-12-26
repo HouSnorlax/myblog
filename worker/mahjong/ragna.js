@@ -9,14 +9,15 @@ import {
 	PURPLE_S5,
 	RAGNA_P5,
 	RAGNA_POCCHI,
+	RAGNA_TILES,
 	RAINBOW_M5,
 	RED_M5,
-	TILE_COUNT,
+	SANMA_KINDS,
 	markOf,
 	tileName,
 } from './tiles.js';
 import { isOpen } from './hand.js';
-import { RANK_NAMES, YAKUMAN, bestScore, rankOfHan } from './score.js';
+import { RANK_NAMES, SANMA, YAKUMAN, bestOutcome, bestScore, rankOfHan } from './score.js';
 import { flipTiles } from './wall.js';
 
 export const RAGNA_START_POINTS = 45000;
@@ -41,27 +42,31 @@ export const CHIP_PT = 50;
 /** 手牌に使う色付きの 5。どれもドラ */
 const COLORED_FIVES = [GOLD_S5, PURPLE_S5, PINK_P5, RAGNA_P5];
 
+/** @param {import('./yaku.js').WinContext} ctx */
+export const evaluate = (ctx) => bestScore(ctx, ragna, toScore);
+
 /** @type {import('./rules.js').Rule} */
 export const ragna = {
-	firstTile: TILE_COUNT,
+	...SANMA,
+	tilesFor: () => RAGNA_TILES,
 	startPoints: RAGNA_START_POINTS,
 	indicators: 1,
-	shapes: { foursInPairs: false, northInHonors: false },
+	shapes: { kinds: SANMA_KINDS, foursInPairs: false, north: 'winds' },
 	houseYaku: false,
 	hasChi: true,
 	// ツモ番がなくてもリーチできる
 	riichiDraws: 0,
-	ragnaRiichiPoints: RAGNA_RIICHI_POINTS,
+	riichiKinds: { riichi: { points: 1000 }, ragna: { points: RAGNA_RIICHI_POINTS } },
 	honba: { ron: 1000, tsumo: 500 },
 	isBust: (points) => points < 0,
-	// 親はテンパイしていれば続ける
+	// 親はテンパイしていれば続ける。待ちの牌を自分で使い切っていてもよい
 	tenpaiStays: true,
-	// 東風戦
-	lastRound: 2,
+	countsEmptyTenpai: true,
+	// 東風戦。変える前に南場へ進んでいた対局も、その局で終わる
+	isLastRound: ({ round }) => round >= 2,
 	hasRiverPlay: false,
 	hasYakitori: false,
-	evaluate: (ctx) => bestScore(ctx, ragna, toScore),
-	chipsFor,
+	outcomes: (win) => [bestOutcome({ evaluate, chipsFor }, win)],
 	diceReasons,
 	settle,
 };

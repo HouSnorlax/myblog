@@ -3,10 +3,11 @@ import { test } from 'node:test';
 import { legalActions } from '../game.js';
 import { GAMES } from '../limits.js';
 import { createTable, handle, seatOf, tableView, tidySeats } from '../table.js';
+import { tiles } from './helpers.js';
 
 const MINUTE = 60 * 1000;
 
-/** 3 人（と観戦の 1 人）がいる部屋。online に入っている人だけが接続中 */
+/** 4 人（三人麻雀なら 1 人は観戦）がいる部屋。online に入っている人だけが接続中 */
 function room() {
 	const table = createTable();
 	const online = new Set(['a', 'b', 'c', 'd']);
@@ -23,22 +24,25 @@ function room() {
 		},
 	};
 	const send = (id, message) => handle(table, { id, name: id.toUpperCase() }, message, context);
+	const view = (id) => tableView(table, { id, name: id }, context.isOnline);
+	const ready = (id) => send(id, { type: 'ready', value: true, rule: view(id).rule, jewels: view(id).jewels });
 	const startGame = () => {
-		for (const id of ['a', 'b', 'c']) send(id, { type: 'join' });
-		for (const id of ['a', 'b', 'c']) send(id, { type: 'ready', value: true, rule: table.rule });
+		const people = ['a', 'b', 'c', 'd'].slice(0, table.seats.length);
+		for (const id of people) send(id, { type: 'join' });
+		for (const id of people) ready(id);
 		return table;
 	};
 	/** 接続の状態を卓に反映する。now は経過した時間 */
 	const tidy = (now) => tidySeats(table, now, context.isOnline);
-	const view = (id) => tableView(table, { id, name: id }, context.isOnline);
-	return { table, online, sent, shown, send, startGame, tidy, view };
+	return { table, online, sent, shown, send, ready, startGame, tidy, view };
 }
 
 /** 名前の人たちが席に着き、残りの席に BOT を入れて始める */
-function startWithBots({ table, send }, ...people) {
+function startWithBots({ table, send, view }, ...people) {
 	for (const id of people) send(id, { type: 'join' });
-	for (const seat of [0, 1, 2]) if (!table.seats[seat]) send(people[0], { type: 'bot', seat });
-	for (const id of people) send(id, { type: 'ready', value: true, rule: table.rule });
+	for (const seat of table.seats.keys()) if (!table.seats[seat]) send(people[0], { type: 'bot', seat });
+	const { rule, jewels } = view(people[0]);
+	for (const id of people) send(id, { type: 'ready', value: true, rule, jewels });
 	assert.ok(table.game);
 }
 
@@ -59,7 +63,7 @@ function playWithBots({ send, view }, until) {
 /** 適当に打って、until が成り立つまで進める */
 function playUntil(table, send, until) {
 	for (let i = 0; i < 20000 && !until(); i++) {
-		const seat = [0, 1, 2].find((s) => legalActions(table.game, s).length > 0);
+		const seat = [...table.seats.keys()].find((s) => legalActions(table.game, s).length > 0);
 		const actions = legalActions(table.game, seat);
 		const action = actions.find((a) => ['tsumo', 'ron', 'pass'].includes(a)) ?? actions.at(-1);
 		assert.equal(send(table.seats[seat].id, { type: 'act', version: table.version, action }), null);
@@ -322,7 +326,7 @@ test('BOTを入れると、1人でも始められる', () => {
 });
 
 test('BOTを入れられるのは、席に着いている人が、対局前の空席にだけ', () => {
-	const { table, send } = room();
+	const { table, send, view } = room();
 	assert.equal(send('d', { type: 'bot', seat: 0 }), '先に席に着いてください');
 	for (const id of ['a', 'b']) send(id, { type: 'join' });
 	for (const seat of [undefined, null, -1, 3, 0.5, '2']) {
@@ -330,7 +334,7 @@ test('BOTを入れられるのは、席に着いている人が、対局前の�
 	}
 	assert.equal(send('a', { type: 'bot', seat: 1 }), null, '先に人が座っていたら、何もしない');
 	assert.deepEqual(table.seats.map((m) => m?.id ?? null), ['a', 'b', null]);
-	startWithBots({ table, send }, 'a', 'b');
+	startWithBots({ table, send, view }, 'a', 'b');
 	assert.equal(send('a', { type: 'bot', seat: 0 }), '対局中です');
 });
 
@@ -382,7 +386,7 @@ test('BOTは、画面から知らせが届くたびに1手だけ打つ', () => {
 for (const [rule, name] of Object.entries(GAMES)) {
 	test(`BOTが入った対局も最後まで打てて、成績には残らない。続けてもう一度打てる（${name}）`, () => {
 		const own = room();
-		const { table, send, shown } = own;
+		const { table, send, ready, shown } = own;
 		send('a', { type: 'rule', rule });
 		startWithBots(own, 'a');
 		playWithBots(own, () => table.game === null);
@@ -390,10 +394,9 @@ for (const [rule, name] of Object.entries(GAMES)) {
 		assert.deepEqual(table.history, []);
 		assert.deepEqual(table.seats.map((m, i) => [m.id, table.ready[i]]).sort(), [
 			['a', false],
-			['bot-1', true],
-			['bot-2', true],
+			...['bot-1', 'bot-2', 'bot-3'].slice(0, table.seats.length - 1).map((id) => [id, true]),
 		]);
-		send('a', { type: 'ready', value: true, rule });
+		ready('a');
 		assert.ok(table.game);
 	});
 }
@@ -444,7 +447,7 @@ test('人が誰もいなくなると、BOTも席を立つ。対局中は、戻�
 });
 
 test('BOTの席には、対局の前なら後から来た人が座れる。BOTは誰でも外せる', () => {
-	const { table, online, send } = room();
+	const { table, online, send, view } = room();
 	const seated = () => table.seats.map((m) => m?.id ?? null);
 	for (const id of ['a', 'b']) send(id, { type: 'join' });
 	send('a', { type: 'bot', seat: 2 });
@@ -457,18 +460,142 @@ test('BOTの席には、対局の前なら後から来た人が座れる。BOT�
 	assert.deepEqual(seated(), ['a', 'b', null]);
 
 	online.add('a');
-	startWithBots({ table, send }, 'a', 'b');
+	startWithBots({ table, send, view }, 'a', 'b');
 	const bot = table.seats.findIndex((m) => m.bot);
 	assert.notEqual(send('d', { type: 'takeover', seat: bot }), null);
 	assert.equal(send('d', { type: 'remove', seat: bot }), '対局中です');
 });
 
 test('BOTとの対局は、人が全員賛成すれば中止できる', () => {
-	const { table, send } = room();
-	startWithBots({ table, send }, 'a', 'b');
+	const { table, send, view } = room();
+	startWithBots({ table, send, view }, 'a', 'b');
 	send('a', { type: 'abort', value: true });
 	assert.ok(table.game);
 	send('b', { type: 'abort', value: true });
 	assert.deepEqual([table.game, table.history], [null, []]);
 	assert.equal(table.seats.filter((m) => m?.bot).length, 1);
+});
+
+// ---------------------------------------------------------------- 麻雀jewel（4 人）
+
+const JEWELS = { m: 'emerald', p: 'golden', s: 'garnet' };
+
+test('麻雀jewelを選ぶと席が4つになり、ほかのゲームに戻すと3つになる', () => {
+	const { table, send, ready, view } = room();
+	for (const id of ['a', 'b', 'c']) send(id, { type: 'join' });
+	assert.equal(send('d', { type: 'join' }), '満席です');
+	assert.equal(send('d', { type: 'rule', rule: 'jewel' }), null);
+	assert.deepEqual([table.seats.length, table.ready.length, table.offers.length], [4, 4, 4]);
+	assert.equal(send('d', { type: 'join' }), null);
+	for (const id of ['a', 'b', 'c']) ready(id);
+	assert.equal(table.game, null, '4人そろうまで始まらない');
+	// 4 人いると、三人麻雀には変えられない。1 人が席を立てば変えられる
+	assert.equal(send('a', { type: 'rule', rule: 'gotou' }), '五等サンマは3人で打ちます。誰かが席を立ってから選んでください');
+	assert.equal(table.rule, 'jewel');
+	assert.deepEqual(table.ready, [true, true, true, false], '断ったときは、準備もそのまま');
+	send('b', { type: 'leave' });
+	assert.equal(send('a', { type: 'rule', rule: 'gotou' }), null);
+	assert.deepEqual(table.seats.map((m) => m.id), ['a', 'c', 'd']);
+	assert.deepEqual([table.ready, table.offers.length], [[false, false, false], 3]);
+	assert.equal(view('a').jewels, undefined);
+});
+
+test('席を減らすときは、空席、BOTの順になくなり、人は残る', () => {
+	const { table, send } = room();
+	send('a', { type: 'rule', rule: 'jewel' });
+	send('a', { type: 'join' });
+	send('b', { type: 'join' });
+	for (const seat of [2, 3]) send('a', { type: 'bot', seat });
+	assert.deepEqual(table.seats.map((m) => m.id), ['a', 'b', 'bot-1', 'bot-2']);
+	send('b', { type: 'rule', rule: 'ragna' });
+	assert.deepEqual(table.seats.map((m) => m.id), ['a', 'b', 'bot-1']);
+	send('b', { type: 'rule', rule: 'jewel' });
+	assert.deepEqual(table.seats.map((m) => m?.id), ['a', 'b', 'bot-1', undefined]);
+	send('b', { type: 'rule', rule: 'gotou' });
+	assert.deepEqual(table.seats.map((m) => m.id), ['a', 'b', 'bot-1'], '空席が先になくなる');
+});
+
+test('宝石は誰でも選べて、変えると全員が準備し直す。違う宝石の画面からの準備は断る', () => {
+	const { table, send, ready, view } = room();
+	send('a', { type: 'rule', rule: 'jewel' });
+	for (const id of ['a', 'b', 'c', 'd']) send(id, { type: 'join' });
+	const before = view('a').jewels;
+	assert.deepEqual(before, { m: 'lapis', p: 'amethyst', s: 'tourmaline' });
+	ready('a');
+	assert.equal(send('b', { type: 'jewels', jewels: before }), null);
+	assert.equal(table.ready[0], true, '同じ宝石なら、準備はそのまま');
+	assert.equal(send('b', { type: 'jewels', jewels: JEWELS }), null);
+	assert.deepEqual([view('a').jewels, table.ready], [JEWELS, [false, false, false, false]]);
+	const stale = '使う宝石が変わりました。確かめてから、もう一度準備してください';
+	assert.equal(send('a', { type: 'ready', value: true, rule: 'jewel', jewels: before }), stale);
+	assert.match(send('a', { type: 'ready', value: true, rule: 'jewel' }), /^打つゲームは麻雀jewelです。.*読み込み直し/, '古い画面');
+	for (const jewels of [undefined, null, {}, { ...JEWELS, p: 'garnet' }, { ...JEWELS, s: 'toString' }, { m: 'lapis' }]) {
+		assert.equal(send('a', { type: 'jewels', jewels }), 'その宝石はありません');
+	}
+	for (const id of ['a', 'b', 'c', 'd']) assert.equal(ready(id), null);
+	assert.deepEqual(table.game.jewels, JEWELS);
+	assert.equal(send('a', { type: 'jewels', jewels: before }), '対局中です');
+	assert.deepEqual(view('a').game.jewels, JEWELS);
+	assert.equal(view('a').game.players.length, 4);
+});
+
+test('4人の対局が最後まで進み、成績が残る。見ている人には、誰の手牌も見せない', () => {
+	const { table, online, send, startGame, view } = room();
+	online.add('e');
+	send('a', { type: 'rule', rule: 'jewel' });
+	send('a', { type: 'jewels', jewels: JEWELS });
+	startGame();
+	assert.ok(table.game);
+	assert.deepEqual(view('e').game.players.map((p) => p.tiles), [undefined, undefined, undefined, undefined]);
+	assert.equal(view('e').game.me, null);
+	playUntil(table, send, () => table.game === null);
+	assert.equal(table.history.length, 1);
+	const [{ rule, names, points, scores }] = table.history;
+	assert.deepEqual([rule, names.length, points.length], ['jewel', 4, 4]);
+	assert.equal(points.reduce((a, b) => a + b), 100000);
+	assert.equal(scores.reduce((a, b) => a + b), 0);
+	assert.deepEqual([table.seats.length, table.rule], [4, 'jewel'], '終わった後も、同じゲームを続けて打てる');
+});
+
+/** 席 turn の人が、カーネリアンの入った手でツモアガれる局面にする */
+function drawWithCarnelian(table, turn) {
+	const { game } = table;
+	const [drawn, ...held] = tiles('5s234m4c6p678p34s99s', { rule: 'jewel', jewels: game.jewels });
+	Object.assign(game.hand, { turn, calls: 1 });
+	for (const player of game.hand.players) player.drawn = null;
+	Object.assign(game.hand.players[turn], { tiles: held, drawn });
+	table.version++;
+}
+
+test('カーネリアンの使い方は、アガった人だけが選べる。選び方ごとの点数と祝儀を、その人にだけ送る', () => {
+	const { table, send, startGame, view } = room();
+	send('a', { type: 'rule', rule: 'jewel' });
+	send('a', { type: 'jewels', jewels: { ...JEWELS, p: 'carnelian' } });
+	startGame();
+	drawWithCarnelian(table, 2);
+	const [me, other] = [table.seats[2].id, table.seats[3].id];
+	assert.equal(send(me, { type: 'act', version: table.version, action: 'tsumo' }), null);
+	assert.deepEqual(view(other).game.choosing, [2]);
+	assert.equal(view(other).game.players[2].tiles.length, 13, 'アガったので、手牌を見せる');
+	const { choices } = view(me).game.me;
+	assert.deepEqual(choices.map((c) => [c.carnelian, c.carnelians]), [[0, 1], [1, 1]]);
+	assert.ok(choices[0].points > choices[1].points && choices[0].chipTotal < choices[1].chipTotal);
+	assert.deepEqual([view(other).game.me.actions, view(other).game.me.choices], [[], []]);
+	assert.equal(send(other, { type: 'act', version: table.version, action: 'carnelian:1' }), 'その操作はできません');
+	assert.equal(send(me, { type: 'act', version: table.version, action: 'carnelian:1' }), null);
+	const [win] = table.game.result.wins;
+	assert.deepEqual([win.carnelian, win.points, win.chipTotal], [1, choices[1].points, choices[1].chipTotal]);
+});
+
+test('BOTは、カーネリアンの使い方もすぐに選ぶ', () => {
+	const { table, send, view } = room();
+	send('a', { type: 'rule', rule: 'jewel' });
+	send('a', { type: 'jewels', jewels: { ...JEWELS, p: 'carnelian' } });
+	startWithBots({ table, send, view }, 'a');
+	drawWithCarnelian(
+		table,
+		table.seats.findIndex((m) => m.bot),
+	);
+	assert.equal(send('a', { type: 'next', version: table.version }), null);
+	assert.equal(table.game.result.type, 'win');
 });

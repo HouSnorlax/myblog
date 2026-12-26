@@ -1,8 +1,20 @@
 // 五等サンマだけの決まり。進行は game.js、共通の役は yaku.js、終局の精算は final.js にある
 
-import { AUTUMN, SPRING, SUMMER, WINTER, isFive, isSeason, isYaochu, kindOf, markOf } from './tiles.js';
+import {
+	AUTUMN,
+	GOTOU_TILES,
+	SANMA_KINDS,
+	SPRING,
+	SUMMER,
+	WINTER,
+	isFive,
+	isSeason,
+	isYaochu,
+	kindOf,
+	markOf,
+} from './tiles.js';
 import { isKan, isOpen } from './hand.js';
-import { GOBAIMAN, RANK_NAMES, SANBAIMAN, YAKUMAN, bestScore, rankOfHan } from './score.js';
+import { GOBAIMAN, RANK_NAMES, SANBAIMAN, SANMA, YAKUMAN, bestOutcome, bestScore, rankOfHan } from './score.js';
 import { flipTiles, indicatorsOf } from './wall.js';
 import { START_POINTS, settleGame } from './final.js';
 
@@ -20,26 +32,31 @@ const FOUR_NORTHS_FOUR_SEASONS_CHIPS = 100;
 
 /** @typedef {import('./yaku.js').WinContext} WinContext */
 
+/** @param {WinContext} ctx */
+export const evaluate = (ctx) => bestScore(ctx, gotou, toScore);
+
 /** @type {import('./rules.js').Rule} */
 export const gotou = {
-	firstTile: 0,
+	...SANMA,
+	tilesFor: () => GOTOU_TILES,
 	startPoints: START_POINTS,
 	indicators: 2,
-	shapes: { foursInPairs: true, northInHonors: true },
+	shapes: { kinds: SANMA_KINDS, foursInPairs: true, north: 'honors' },
 	houseYaku: true,
 	hasChi: false,
 	// 次のツモが残っていること
 	riichiDraws: 3,
-	ragnaRiichiPoints: null,
+	riichiKinds: { riichi: { points: 1000 } },
 	honba: { ron: 2000, tsumo: 1000 },
 	isBust: (points) => points <= 0,
-	// 連荘は親がアガったときだけ。最後の局だけ、続けるかどうかを選べる
+	// 連荘は親がアガったときだけ
 	tenpaiStays: false,
-	lastRound: 5,
+	countsEmptyTenpai: false,
+	// 東南戦
+	isLastRound: ({ round }) => round >= 5,
 	hasRiverPlay: true,
 	hasYakitori: true,
-	evaluate: (ctx) => bestScore(ctx, gotou, toScore),
-	chipsFor,
+	outcomes: (win) => [bestOutcome({ evaluate, chipsFor }, win)],
 	diceReasons,
 	isFlowing: (player) =>
 		player.discards.length > 0 &&

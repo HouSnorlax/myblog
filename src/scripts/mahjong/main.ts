@@ -67,7 +67,7 @@ let pending = false;
 /** その出来事を見せてから、次に進むまでの間（ミリ秒） */
 function pauseAfter(events: GameEvent[]) {
 	const has = (...types: GameEvent['type'][]) => events.some((e) => types.includes(e.type));
-	if (has('result', 'pattern')) return 1100;
+	if (has('result', 'pattern', 'tsumo', 'ron')) return 1100;
 	if (has('chi', 'pon', 'kan', 'nuki', 'season')) return 700;
 	if (events.some((e) => e.type === 'discard' && e.riichi)) return 800;
 	if (has('discard')) return 380;

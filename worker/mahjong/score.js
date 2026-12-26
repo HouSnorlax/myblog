@@ -1,4 +1,5 @@
-// 点数。符計算はなく、翻数だけで点数が決まる。どちらのゲームも同じ表を使う（ツモ損なしの 30 符）
+// 三人麻雀の 2 つ（五等サンマとラグナ麻雀）に共通する、点数とアガりのまとめ方。
+// 符計算はなく、翻数だけで点数が決まる。どちらも同じ表を使う（ツモ損なしの 30 符）。麻雀jewel は jewel.js にある
 
 import { readings } from './yaku.js';
 
@@ -91,3 +92,61 @@ function isBetter(a, b) {
 	if (a.chips !== b.chips) return a.chips > b.chips;
 	return a.han > b.han;
 }
+
+/**
+ * アガりの内容を 1 つにまとめる。白ポッチを何に見立てるかが選べるときは、一番高くなるものにする
+ * @param {{ evaluate: Function, chipsFor: Function }} rule
+ *   evaluate は役と点数（役がなければ null）、chipsFor は祝儀の内訳。chipsFor の返す doubles は全体を倍にするもの、
+ *   seasons は働く季節牌、allChips はロンでも全員からもらう枚数
+ * @param {import('./rules.js').WinMaterial} win
+ * @returns {import('./rules.js').Outcome}
+ */
+export function bestOutcome({ evaluate, chipsFor }, win) {
+	let best = null;
+	for (const ctx of win.contexts) {
+		const score = evaluate(ctx);
+		if (!score) continue;
+		const bonus = chipsFor({ ...win, ctx, score });
+		const { doubles = [] } = bonus;
+		// 倍になるものが重なったら、2 つで 3 倍、3 つで 4 倍
+		const total = bonus.chips.reduce((sum, [, n]) => sum + n, 0) * (1 + doubles.length);
+		if (!best || score.rank > best.score.rank || (score.rank === best.score.rank && total > best.total)) {
+			best = { kind: ctx.winKind, score, bonus, doubles, total };
+		}
+	}
+	if (!best) throw new Error('win without yaku');
+	const { score, bonus, doubles, total } = best;
+	return {
+		pocchiAs: win.asPocchi ? best.kind : null,
+		/** 効果のあった季節牌の種類 */
+		seasons: bonus.seasons ?? [],
+		yaku: score.yaku,
+		yakuman: score.yakuman,
+		han: score.han,
+		rank: score.rank,
+		rankName: score.rankName,
+		note: score.note ?? '',
+		chips: bonus.chips.filter(([, n]) => n > 0),
+		doubles,
+		chipTotal: total,
+		allChips: bonus.allChips ?? 0,
+		flips: bonus.flips,
+	};
+}
+
+/** 三人麻雀の 2 つに共通する決まり @satisfies {Partial<import('./rules.js').Rule>} */
+export const SANMA = {
+	players: 3,
+	doubleYakuman: false,
+	hasNuki: true,
+	hasAborts: false,
+	hasPao: false,
+	hasTwoRoundWinds: false,
+	notenPoints: 2000,
+	// 続けるかどうかを選べるのは、最後の局だけ
+	dealerMayPass: false,
+	pay: {
+		ron: (win, dealerWins) => ronPoints(win.rank, dealerWins),
+		tsumo: (win, dealerWins, payerIsDealer) => tsumoPoints(win.rank, dealerWins, payerIsDealer),
+	},
+};

@@ -51,8 +51,8 @@ export const signClass = (n: number) => (n > 0 ? 'is-plus' : n < 0 ? 'is-minus' 
 
 // ---------------------------------------------------------------- 牌
 
-/** 色や印のある牌の、絵の名前の最後に付ける文字 */
-const MARK_LETTERS: Record<Mark, string> = {
+/** 色や印のある牌の、絵の名前の最後に付ける文字。麻雀jewel の宝石は、p5-pearl のように名前をそのまま付ける */
+const MARK_LETTERS: Partial<Record<Mark, string>> = {
 	red: 'r',
 	gold: 'g',
 	blue: 'b',
@@ -68,7 +68,7 @@ const MARK_LETTERS: Record<Mark, string> = {
 function imageName(kind: number, mark: Mark | null = null) {
 	const suit = suitOf(kind);
 	const number = suit === 'z' ? kind - EAST + 1 : suit === 'f' ? kind - SPRING + 1 : numberOf(kind);
-	return `${suit}${number}${mark ? MARK_LETTERS[mark] : ''}`;
+	return `${suit}${number}${mark ? (MARK_LETTERS[mark] ?? `-${mark}`) : ''}`;
 }
 
 function image(name: string, alt: string) {
@@ -95,5 +95,8 @@ export function tileBack(className = '') {
 	return node;
 }
 
-/** 対局中に絵が遅れて出ないよう、2 つのゲームの牌を先に全部読み込んでおく */
-export const preloadTiles = () => Array.from({ length: TILE_COUNT * 2 }, (_, id) => tileImage(id));
+/** 対局中に絵が遅れて出ないよう、どのゲームの牌も先に全部読み込んでおく */
+export function preloadTiles() {
+	const names = Array.from({ length: TILE_COUNT }, (_, id) => imageName(kindOf(id), markOf(id)));
+	return [...new Set(names)].map((name) => image(name, ''));
+}

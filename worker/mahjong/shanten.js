@@ -1,23 +1,38 @@
 // シャンテン数（テンパイまでに、あと何枚の入れ替えが要るか）。BOT が手を進めるのに使う。
-// 0 がテンパイ、-1 がアガりの形。北は抜くので、国士無双のほかには使わない
+// 0 がテンパイ、-1 がアガりの形。三人麻雀では北を抜くので、国士無双のほかには使わない
 //
 // 色ごとに「面子 m 個と雀頭 p 個を作るのに、あと何枚足りないか」を出して、足し合わせる。
 // 1 色分の答えは覚えておくので、1 枚だけ違う手を続けて調べても速い
 
-import { CHUN, EAST, HAKU, HATSU, M1, M9, NORTH, P1, S1, SOUTH, WEST, isYaochu } from './tiles.js';
+import { MAN1, NORTH, P1, S1, isHonor, isYaochu, suitOf } from './tiles.js';
 
 /** 作れないことを表す枚数 */
 const NEVER = 50;
-/** 1 枚ずつが独立した種類（順子にならない牌） */
-const SINGLES = [M1, M9, EAST, SOUTH, WEST, HAKU, HATSU, CHUN];
 
 /**
  * 考える形の範囲
  * @typedef {object} Limits
  * @property {boolean} [simples] 二〜八だけ（断么九）
  * @property {boolean} [triplets] 刻子だけ（対々和）
- * @property {'p' | 's'} [suit] この色と字牌だけ（混一色）
+ * @property {string} [suit] この色と字牌だけ（混一色）
  */
+
+/** @typedef {import('./hand.js').ShapeRules} ShapeRules */
+
+/**
+ * 面子に使える牌を、順子になる色（その色の一）と、1 枚ずつが独立した種類に分ける。
+ * 三人麻雀の萬子は、一萬と九萬しかないので独立した種類になる
+ * @type {Map<ShapeRules, { suits: number[], singles: number[] }>}
+ */
+const partsOf = new Map();
+function partsFor(shapes) {
+	if (!partsOf.has(shapes)) {
+		const suits = [MAN1, P1, S1].filter((first) => shapes.kinds.includes(first));
+		const singles = shapes.kinds.filter((kind) => suits.every((first) => kind < first || kind > first + 8));
+		partsOf.set(shapes, { suits, singles: singles.filter((kind) => kind !== NORTH || shapes.north === 'any') });
+	}
+	return partsOf.get(shapes);
+}
 
 const MEMO_LIMIT = 20000;
 /** @type {Map<number, Uint8Array>} */
@@ -97,11 +112,11 @@ function needsOfSuit(counts, first, { simples = false, triplets = false }) {
 }
 
 /** 順子にならない牌の分 */
-function needsOfSingles(counts, { simples, suit }) {
+function needsOfSingles(counts, singles, { simples, suit }) {
 	if (simples) return NOTHING;
 	let now = NOTHING;
-	for (const kind of SINGLES) {
-		if (suit && (kind === M1 || kind === M9)) continue;
+	for (const kind of singles) {
+		if (suit && !isHonor(kind)) continue;
 		const next = now.slice();
 		for (let m = 0; m < 5; m++) {
 			for (let p = 0; p < 2; p++) {
@@ -118,44 +133,48 @@ function needsOfSingles(counts, { simples, suit }) {
 	return now;
 }
 
+/** 2 つの部分の、足りない枚数を合わせる */
+function combine(a, b, groups) {
+	const both = new Uint8Array(10).fill(NEVER);
+	for (let i = 0; i <= groups; i++) {
+		for (let j = 0; i + j <= groups; j++) {
+			const at = (i + j) * 2;
+			const plain = a[i * 2] + b[j * 2];
+			const paired = Math.min(a[i * 2 + 1] + b[j * 2], a[i * 2] + b[j * 2 + 1]);
+			if (plain < both[at]) both[at] = plain;
+			if (paired < both[at + 1]) both[at + 1] = paired;
+		}
+	}
+	return both;
+}
+
 /**
  * 面子と雀頭の形のシャンテン数
  * @param {number[]} counts 手の内の種類ごとの枚数（hand.js の countKinds）
  * @param {number} groups 手の内で作る面子の数（4 − 鳴いた面子の数）
+ * @param {ShapeRules} shapes
  * @param {Limits} [limits]
  */
-export function standardShanten(counts, groups, limits = {}) {
-	const { suit } = limits;
-	const p = suit === 's' ? NOTHING : needsOfSuit(counts, P1, limits);
-	const s = suit === 'p' ? NOTHING : needsOfSuit(counts, S1, limits);
-	const z = needsOfSingles(counts, limits);
-	let best = NEVER;
-	for (let i = 0; i <= groups; i++) {
-		for (let j = 0; i + j <= groups; j++) {
-			const k = groups - i - j;
-			const base = [p[i * 2], s[j * 2], z[k * 2]];
-			const withPair = [p[i * 2 + 1], s[j * 2 + 1], z[k * 2 + 1]];
-			best = Math.min(
-				best,
-				withPair[0] + base[1] + base[2],
-				base[0] + withPair[1] + base[2],
-				base[0] + base[1] + withPair[2],
-			);
-		}
+export function standardShanten(counts, groups, shapes, limits = {}) {
+	const { suits, singles } = partsFor(shapes);
+	let needs = needsOfSingles(counts, singles, limits);
+	for (const first of suits) {
+		if (limits.suit && limits.suit !== suitOf(first)) continue;
+		needs = combine(needs, needsOfSuit(counts, first, limits), groups);
 	}
-	return best - 1;
+	return needs[groups * 2 + 1] - 1;
 }
 
 /**
  * 七対子のシャンテン数
  * @param {number[]} counts
- * @param {boolean} foursInPairs 同じ牌 4 枚を 2 組として使えるか
+ * @param {ShapeRules} shapes
  */
-export function pairsShanten(counts, foursInPairs) {
+export function pairsShanten(counts, { foursInPairs, north }) {
 	let pairs = 0;
 	let kinds = 0;
 	counts.forEach((n, kind) => {
-		if (n === 0 || kind === NORTH) return;
+		if (n === 0 || (kind === NORTH && north !== 'any')) return;
 		kinds++;
 		pairs += foursInPairs ? n >> 1 : Math.min(1, n >> 1);
 	});

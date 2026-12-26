@@ -1,5 +1,6 @@
 // サーバーから届く内容の形（worker/mahjong/table.js の tableView と view.js の viewFor に合わせる）
 import type { GAMES } from '../../../worker/mahjong/limits.js';
+import type { JewelChoice } from '../../../worker/mahjong/tiles.js';
 
 /** 打つゲーム */
 export type RuleName = keyof typeof GAMES;
@@ -33,9 +34,11 @@ export interface PlayerView {
 	yakitori: boolean;
 	river: RiverTile[];
 	riichi: boolean;
-	/** そのリーチがラグナ立直か */
+	/** ふつうのリーチでなければ、その種類（ラグナ立直・オープン立直・ダブルターコイズ立直） */
 	ragna: boolean;
-	/** 局が終わって公開された手牌 */
+	open: boolean;
+	twin: boolean;
+	/** 公開された手牌。局が終わったときと、オープン立直が通ったとき */
 	tiles?: number[];
 }
 
@@ -45,6 +48,18 @@ export interface Wait {
 	left: number;
 }
 
+/** カーネリアンの使い方の 1 つと、そのときの点数と祝儀 */
+export interface WinChoice {
+	/** 「−1翻・祝儀5枚」のほうに使う枚数と、手牌にある枚数 */
+	carnelian: number;
+	carnelians: number;
+	han: number;
+	fu: number;
+	rankName: string;
+	chipTotal: number;
+	points: number;
+}
+
 export interface OwnView {
 	seat: number;
 	tiles: number[];
@@ -52,10 +67,11 @@ export interface OwnView {
 	actions: string[];
 	waits: Wait[];
 	furiten: boolean;
-	/** リーチ（ラグナ立直も）できる牌の id ごとの、切った後の待ち */
+	/** リーチできる牌の id ごとの、切った後の待ち */
 	riichiWaits: Record<string, Wait[]>;
 	/** 鳴きやロンの対象の牌 */
 	target: { seat: number; id: number; by: string } | null;
+	choices: WinChoice[];
 }
 
 export interface Flips {
@@ -78,15 +94,19 @@ export interface Win {
 	yaku: [string, number][];
 	yakuman: string[];
 	han: number;
+	/** 符。数えないゲームと、役満にはない */
+	fu?: number;
 	rankName: string;
 	/** 段の名前に添える説明 */
 	note?: string;
 	points: number;
+	/** 責任払いをする人の席 */
+	pao?: number;
 	/** 祝儀の内訳 */
 	chips: [string, number][];
 	/** 祝儀の全体を倍にしたもの。1 つで 2 倍、2 つで 3 倍になる */
 	doubles?: string[];
-	/** 倍にした後の合計 */
+	/** 倍にした後の合計。カーネリアンの使い方によっては、マイナスになる */
 	chipTotal: number;
 	/** ロンでも 2 人からもらう祝儀（四北四華） */
 	allChips: number;
@@ -104,7 +124,10 @@ export interface Roll {
 }
 
 export interface ResultView {
-	type: 'win' | 'nagashi' | 'draw';
+	type: 'win' | 'nagashi' | 'draw' | 'abort';
+	/** 途中流局の理由と、宣言した人 */
+	reason?: string;
+	by?: number | null;
 	wins: Win[];
 	tenpai: boolean[] | null;
 	pointDeltas: number[];
@@ -113,8 +136,10 @@ export interface ResultView {
 	busted: number[];
 	honba: number;
 	ok: boolean[];
-	/** 最後の局で、続けるか対局を終えるかを選べる親の席 */
+	/** 続けるかどうかを選べる親の席 */
 	canStop: number | null;
+	/** 続けないと終局になるか。false なら、親を流して次の局へ進む */
+	stopEnds?: boolean;
 }
 
 export interface PlayView {
@@ -130,6 +155,8 @@ export interface PlayView {
 	turn: number;
 	/** 一番新しい捨て牌 */
 	last: number | null;
+	/** アガりの内容を選んでいる人（カーネリアン） */
+	choosing: number[];
 	players: PlayerView[];
 	me: OwnView | null;
 	result: ResultView | null;
@@ -139,7 +166,7 @@ export interface PlayView {
 export interface FinalView {
 	order: number[];
 	points: number[];
-	/** 得点の内訳（worker/mahjong/final.js と ragna.js） */
+	/** 得点の内訳（worker/mahjong/ の final.js・ragna.js・jewel.js） */
 	parts: [string, number[]][];
 	scores: number[];
 	chips: number[];
@@ -163,7 +190,7 @@ export interface Seat {
 
 export type GameEvent =
 	| { type: 'season'; seat: number; id: number; chips: number }
-	| { type: 'draw' | 'riichi'; seat: number }
+	| { type: 'draw' | 'riichi' | 'tsumo' | 'ron'; seat: number }
 	| { type: 'nuki' | 'kan' | 'pon' | 'chi'; seat: number; id: number }
 	| { type: 'discard'; seat: number; id: number; riichi: boolean }
 	| { type: 'dora'; id: number }
@@ -182,6 +209,8 @@ export interface State {
 	botTurn: boolean;
 	/** 選んでいるゲーム（対局中はそのゲーム） */
 	rule: RuleName;
+	/** 選んでいる宝石（麻雀jewel のとき） */
+	jewels?: JewelChoice;
 	game: PlayView | { phase: 'final'; final: FinalView } | null;
 	events: GameEvent[];
 	history: HistoryEntry[];
